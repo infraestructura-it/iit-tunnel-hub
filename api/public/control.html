@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control · IIT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="telemetria.css">
+  <link rel="stylesheet" href="control.css">
+</head>
+<body class="tm-page ct-page">
+  <header class="tm-bar">
+    <button class="btn icon tm-menu" id="ct-menu" title="Equipos" aria-label="Mostrar equipos">☰</button>
+    <div class="brand">IIT <span>//</span> Control</div>
+    <div class="spacer"></div>
+    <span class="tm-status" id="ct-status"></span>
+    <button class="btn small" id="ct-refresh" title="Refrescar">↻</button>
+  </header>
+
+  <div class="tm-layout">
+    <aside class="tm-side" id="ct-side">
+      <input id="ct-search" type="search" placeholder="Buscar equipo o GPIO…">
+      <label class="tm-only"><input type="checkbox" id="ct-only"> Solo con control</label>
+      <div id="ct-devices"></div>
+    </aside>
+    <main class="tm-main" id="ct-main"><div class="tm-empty">Elija un equipo de la lista.</div></main>
+  </div>
+
+  <!-- Configurar un GPIO -->
+  <div id="ct-pin-modal" class="overlay hidden">
+    <div class="modal ct-modal">
+      <div class="tm-modal-head">
+        <div><h2 id="ct-p-title">GPIO</h2><div class="sub" id="ct-p-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <form id="ct-pin-form" autocomplete="off">
+        <div class="ct-modes" role="radiogroup" aria-label="Función del pin">
+          <label><input type="radio" name="mode" value=""><span>Libre</span></label>
+          <label><input type="radio" name="mode" value="salida"><span>⏻ Salida</span></label>
+          <label><input type="radio" name="mode" value="entrada"><span>◉ Entrada</span></label>
+          <label><input type="radio" name="mode" value="contador"><span>∑ Contador</span></label>
+        </div>
+        <div class="ct-warn hidden" id="ct-p-warn"></div>
+        <div class="ct-fields" data-for="salida entrada contador">
+          <div class="field"><label>Nombre</label><input name="name" maxlength="40" placeholder="Ej. Relé bomba, Puerta rack, Medidor"></div>
+        </div>
+        <div class="ct-fields row" data-for="salida">
+          <div class="field"><label>Tipo</label><select name="kind" data-kinds="salida"><option value="interruptor">Interruptor (encendido/apagado)</option><option value="pulsador">Pulsador (pulso y vuelve)</option></select></div>
+          <div class="field" data-show="pulsador"><label>Duración del pulso (ms)</label><input name="pulseMs" inputmode="numeric" placeholder="500"></div>
+          <div class="field"><label>Al arrancar el equipo</label><select name="initial"><option value="0">Apagada (0)</option><option value="1">Encendida (1)</option></select></div>
+        </div>
+        <div class="ct-fields row" data-for="entrada">
+          <div class="field"><label>Tipo</label><select name="kind" data-kinds="entrada">
+            <option value="contacto">Contacto</option><option value="puerta">Puerta / apertura</option><option value="movimiento">Movimiento (PIR)</option>
+            <option value="alarma">Alarma / falla</option><option value="boton">Botón</option><option value="nivel">Nivel / flotador</option></select></div>
+          <div class="field"><label>Alertar</label><select name="alert"><option value="no">No</option><option value="cambio">En cada cambio</option><option value="en_1">Cuando pasa a 1</option><option value="en_0">Cuando pasa a 0</option></select></div>
+        </div>
+        <div class="ct-fields row" data-for="contador">
+          <div class="field"><label>Pulsos por unidad</label><input name="factor" inputmode="decimal" placeholder="1"></div>
+          <div class="field"><label>Unidad</label><input name="unit" maxlength="12" placeholder="kWh, L, m³"></div>
+        </div>
+        <div class="ct-fields row" data-for="salida entrada">
+          <div class="field"><label>Texto en 1</label><input name="onText" maxlength="20" placeholder="Encendido"></div>
+          <div class="field"><label>Texto en 0</label><input name="offText" maxlength="20" placeholder="Apagado"></div>
+        </div>
+        <details class="ct-fields ct-adv" data-for="salida entrada contador">
+          <summary>Eléctrico</summary>
+          <div class="row">
+            <div class="field"><label>Resistencia interna</label><select name="pull"><option value="ninguno">Ninguna</option><option value="arriba">Pull-up (a 3,3 V)</option><option value="abajo">Pull-down (a GND)</option></select></div>
+            <div class="field" data-for-inner="entrada contador"><label>Antirrebote (ms)</label><input name="debounceMs" inputmode="numeric" placeholder="20"></div>
+          </div>
+          <label class="tm-check"><input type="checkbox" name="activeLow"> Activo en bajo (1 = 0 V; típico en módulos de relé)</label>
+          <label class="tm-check" data-for-inner="salida"><input type="checkbox" name="confirm" checked> Pedir confirmación al accionar</label>
+        </details>
+        <div class="error" id="ct-p-error"></div>
+        <div class="actions">
+          <button class="btn small danger" type="button" id="ct-p-free">Liberar pin</button>
+          <div class="spacer"></div>
+          <button class="btn primary small" type="submit">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Sensores: escaneo y alta -->
+  <div id="ct-sens-modal" class="overlay hidden">
+    <div class="modal ct-modal">
+      <div class="tm-modal-head">
+        <div><h2>Sensores</h2><div class="sub" id="ct-s-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <div id="ct-s-scan"></div>
+      <form id="ct-sens-form" autocomplete="off">
+        <h4>Agregar a mano</h4>
+        <div class="row">
+          <div class="field"><label>Tipo</label><select name="kind">
+            <option value="ds18b20">DS18B20 · temperatura (1-Wire)</option><option value="sht3x">SHT3x · temp. y humedad (I2C)</option>
+            <option value="bme280">BME280/BMP280 · temp., humedad, presión (I2C)</option><option value="bh1750">BH1750 · luz (I2C)</option></select></div>
+          <div class="field"><label>Dirección</label><input name="address" placeholder="28-… o 0x76"></div>
+          <div class="field"><label>Nombre</label><input name="name" maxlength="40" placeholder="Rack, Tanque, Oficina"></div>
+        </div>
+        <div class="error" id="ct-s-error"></div>
+        <div class="actions"><div class="spacer"></div><button class="btn primary small" type="submit">Agregar sensor</button></div>
+      </form>
+      <details class="ct-help">
+        <summary>Cómo activar I2C y 1-Wire en la Raspberry</summary>
+        <p><b>I2C</b> (SHT3x, BME280, BH1750 en GPIO 2 = SDA y GPIO 3 = SCL):</p>
+        <pre>sudo raspi-config nonint do_i2c 0</pre>
+        <p><b>1-Wire</b> (DS18B20 en GPIO 4, con resistencia de 4,7 kΩ entre datos y 3,3 V):</p>
+        <pre>sudo raspi-config nonint do_onewire 0 &amp;&amp; sudo reboot</pre>
+        <p>Después pulse <b>Escanear</b>: aparecen los sensores que responden.</p>
+      </details>
+    </div>
+  </div>
+
+  <!-- Instalar el agente con un comando -->
+  <div id="ct-inst-modal" class="overlay hidden">
+    <div class="modal ct-modal">
+      <div class="tm-modal-head">
+        <div><h2>Instalar el control en el equipo</h2><div class="sub" id="ct-i-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <div id="ct-i-body"></div>
+    </div>
+  </div>
+
+  <!-- Confirmación al accionar -->
+  <div id="ct-confirm" class="overlay hidden">
+    <div class="modal ct-confirm">
+      <h2 id="ct-cf-title">¿Accionar?</h2>
+      <p id="ct-cf-text"></p>
+      <div class="actions"><button class="btn small" data-close>Cancelar</button><div class="spacer"></div><button class="btn primary" id="ct-cf-ok">Confirmar</button></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="ct-toast"></div>
+  <script src="control.js"></script>
+</body>
+</html>

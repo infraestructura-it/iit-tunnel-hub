@@ -1,4 +1,4 @@
-// iit-agente — agente de IIT Tunnel Hub para compartir pantalla por WebRTC.
+// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2) y control de GPIO (v1.3).
 //
 // Corre en el equipo del cliente junto a frpc. Mantiene un WebSocket con el hub (autenticado con el
 // token de la máquina) y, cuando un técnico abre "Pantalla" en el panel, recibe la oferta WebRTC del
@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -33,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.2.0"
+const version = "1.3.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
@@ -60,6 +61,11 @@ type msg struct {
 	// responde con "telemetria" y las lecturas
 	Intervalo int                `json:"intervalo,omitempty"`
 	Datos     map[string]float64 `json:"datos,omitempty"`
+	// Control de GPIO (v1.3): configuración/estado/escaneo en Gpio; órdenes con Pin, Valor y Ms
+	Gpio  json.RawMessage `json:"gpio,omitempty"`
+	Pin   *int            `json:"pin,omitempty"`
+	Valor *int            `json:"valor,omitempty"`
+	Ms    int             `json:"ms,omitempty"`
 }
 
 const chunk = 16 * 1024 // tamaño máximo por mensaje del canal de datos (compatible con todos los navegadores)
@@ -100,6 +106,11 @@ func main() {
 		log.Fatalf("configuración incompleta en %s (hub, machine, token)", *cfgPath)
 	}
 	log.Printf("iit-agente %s · máquina %s · hub %s", version, cfg.Machine, cfg.Hub)
+	// GPIO (Raspberry): se prepara antes de conectar, para aplicar la última configuración aunque no haya hub
+	gpioGlobal = iniciarGPIO(filepath.Dir(*cfgPath))
+	if gpioGlobal != nil {
+		log.Printf("GPIO: %s (%s)", gpioGlobal.chip.Info().Etiqueta, gpioGlobal.chip.Info().Modelo)
+	}
 	backoff := time.Second
 	for {
 		start := time.Now()
@@ -181,6 +192,10 @@ func run(cfg config) error {
 		}
 	}()
 
+	if gpioGlobal != nil {
+		gpioGlobal.conectar(send)
+		defer gpioGlobal.conectar(nil)
+	}
 	// Telemetría: arranca apagada; el hub la activa con "config" si el equipo la tiene activa en el panel
 	tmCfg := make(chan int, 4)
 	go bucleTelemetria(tmCfg, done, send)
@@ -214,6 +229,12 @@ func run(cfg config) error {
 				delete(sessions, m.ID)
 				smu.Unlock()
 			}()
+		case "gpio_config", "gpio_set", "gpio_pulso", "gpio_escanear":
+			if gpioGlobal != nil {
+				gpioGlobal.manejarMensaje(m, send)
+			} else if m.ID != "" {
+				send(msg{Type: "gpio_error", ID: m.ID, Message: "este equipo no tiene GPIO"})
+			}
 		case "config":
 			select {
 			case tmCfg <- m.Intervalo:

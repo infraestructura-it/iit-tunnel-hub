@@ -75,6 +75,8 @@ const config = {
     // Telemetría integrada del agente (iit-agente ≥ 1.2): segundos entre reportes
     agentInterval: Math.max(10, int('TELEMETRY_AGENT_SECONDS', 30)),
   },
+  // Control de GPIO (v2.4): segundos entre informes de estado del agente (sensores, contadores)
+  control: { seconds: Math.max(5, int('CONTROL_SECONDS', 15)) },
   // Binarios del agente que descargan los instaladores (agente/compilar.sh)
   agentDistDir: env.AGENT_DIST_DIR || path.join(__dirname, '..', '..', 'agente', 'dist'),
   guacd: {

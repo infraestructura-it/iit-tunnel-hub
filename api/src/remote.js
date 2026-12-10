@@ -50,6 +50,10 @@ class RemoteService {
     this.agents = new Map(); // máquina → { ws, version, since, ip, pending: Map(id → handler) }
     // Telemetría integrada del agente (v2.2): cada cuántos segundos reporta (0 = apagada) y qué hacer con los datos
     this.telemetryInterval = () => 0;
+    // Control de GPIO (v2.4): el ControlService se engancha aquí
+    this.onAgentHello = null;      // (machineId) al saludar el agente
+    this.onAgentGpio = null;       // (machineId, msg) estado periódico y eventos de entradas
+    this.onAgentGone = null;       // (machineId) al desconectarse
     this.onTelemetry = null;
   }
 
@@ -69,6 +73,15 @@ class RemoteService {
         a.caps = Array.isArray(m.cap) ? m.cap.map((x) => String(x).slice(0, 20)).slice(0, 8) : [];
         if (m.version) a.version = String(m.version).slice(0, 20);
         this.sendAgentConfig(machineId);
+        try { this.onAgentHello?.(machineId); } catch (e) { this.log.error?.(`agente (hola): ${e.message}`); }
+        return;
+      }
+      if (m && (m.type === 'gpio_estado' || m.type === 'gpio_evento') && !m.id) {
+        // Límite por agente: 20 mensajes por segundo (una entrada con rebote mal configurado no satura el hub)
+        const t = Date.now();
+        if (t - (a.gpioWin || 0) >= 1000) { a.gpioWin = t; a.gpioN = 0; }
+        if (++a.gpioN > 20 || !a.caps.includes('gpio')) return;
+        try { this.onAgentGpio?.(machineId, m); } catch (e) { this.log.error?.(`agente (gpio): ${e.message}`); }
         return;
       }
       if (m && m.type === 'telemetria') {
@@ -85,7 +98,10 @@ class RemoteService {
       if (h) h(m);
     });
     ws.on('close', () => {
-      if (this.agents.get(machineId) === a) this.agents.delete(machineId);
+      if (this.agents.get(machineId) === a) {
+        this.agents.delete(machineId);
+        try { this.onAgentGone?.(machineId); } catch {}
+      }
       for (const h of a.pending.values()) h({ type: 'error', message: 'el agente del equipo se desconectó' });
       a.pending.clear();
     });
@@ -97,6 +113,25 @@ class RemoteService {
     if (!a || !a.caps.includes('telemetria')) return false;
     const n = Math.max(0, Math.floor(Number(this.telemetryInterval(machineId)) || 0));
     try { a.ws.send(JSON.stringify({ type: 'config', intervalo: n })); return true; } catch { return false; }
+  }
+
+  /** Envía un mensaje al agente de la máquina (false si no está conectado). */
+  agentSend(machineId, obj) {
+    const a = this.agents.get(machineId);
+    if (!a) return false;
+    try { a.ws.send(JSON.stringify(obj)); return true; } catch { return false; }
+  }
+
+  /** Petición con respuesta: le pone un id, espera el mensaje del agente con ese id (o el corte por tiempo). */
+  agentRequest(machineId, obj, timeoutMs = 6000) {
+    const a = this.agents.get(machineId);
+    if (!a) return Promise.resolve({ type: 'error', message: 'el agente del equipo no está conectado' });
+    const id = crypto.randomBytes(9).toString('base64url');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { a.pending.delete(id); resolve({ type: 'error', message: 'el equipo no respondió a tiempo' }); }, timeoutMs);
+      a.pending.set(id, (msg) => { clearTimeout(timer); a.pending.delete(id); resolve(msg); });
+      try { a.ws.send(JSON.stringify({ ...obj, id })); } catch { clearTimeout(timer); a.pending.delete(id); resolve({ type: 'error', message: 'no se pudo enviar al agente' }); }
+    });
   }
 
   /** ¿El agente del equipo puede reportar telemetría (agente ≥ 1.2)? */

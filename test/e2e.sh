@@ -37,6 +37,7 @@ export ALERT_CHECK_SECONDS=1
 export ANTHROPIC_BASE_URL=http://127.0.0.1:19900 TELEGRAM_API_BASE=http://127.0.0.1:19800
 export GUACD_PORT=18822 REMOTE_PORT_BASE=26000
 export MQTT_PORT=18883 MQTT_TUNNEL_PORT=11883
+export CONTROL_SECONDS=5
 
 API="http://127.0.0.1:$PORT/api"
 AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json")
@@ -648,9 +649,9 @@ if [ -x "$AGENTE" ]; then
   check "sin agente, compartir pantalla con @pantalla → 409" '[ "$(api POST /machines/remota/remote -o /dev/null -w "%{http_code}" -d "{\"service\":\"@pantalla\"}")" = 409 ]'
   echo "{\"hub\":\"http://127.0.0.1:$PORT\",\"machine\":\"remota\",\"token\":\"$RTOKEN\"}" > "$WORK/agente.json"
   # IIT_AGENTE_PANTALLA_TEST habilita la pantalla sintética del agente (captura propia) para probar esa vía
-  IIT_AGENTE_PANTALLA_TEST=1 "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
+  IIT_AGENTE_PANTALLA_TEST=1 IIT_AGENTE_GPIO_TEST="17>27,18>22" "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
   check "el agente se conecta con el token de la máquina" 'wait_for "[ \"\$(api GET /machines/remota | jq -r .agent.online)\" = true ]"'
-  check "el agente anuncia sistema y capacidad de pantalla" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla\" ]"'
+  check "el agente anuncia sistema y capacidades (pantalla, GPIO)" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla,gpio\" ]"'
   check "compartir pantalla con el agente se ofrece por WebRTC" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r "[.kind, (.webrtc|tostring)] | join(\",\")")" = "pantalla,true" ]'
   check "pantalla del agente: init, mosaicos JPEG y envío de entrada por WebRTC" '"$AGENTE" probar "$WSU$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r .ticket)" pantalla | grep -q "^OK"'
   check "con agente, la pantalla se ofrece por WebRTC; con transport=tunnel, por el túnel" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\"}" | jq -r .webrtc)" = true ] && [ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\",\"transport\":\"tunnel\"}" | jq -r .webrtc)" = false ]'
@@ -663,6 +664,41 @@ if [ -x "$AGENTE" ]; then
   check "las lecturas del agente quedan en rango (0–100 %)" '[ "$(api GET /telemetry/remota | jq "[.metrics[] | select(.key != \"uptime\") | .value | select(. < 0 or . > 100)] | length")" = 0 ]'
   api PATCH /telemetry/remota -d '{"enabled":false}' >/dev/null
   check "desactivar la telemetría la apaga en el agente (el agente sigue conectado)" '[ "$(api GET /telemetry/remota | jq -r "[.online, .agent.online] | map(tostring) | join(\",\")")" = "false,true" ]'
+  # ---------- Control de GPIO (v2.4): el agente con el simulador (salida 17 → entrada 27, 18 → contador 22) ----------
+  pinval() { api GET /control/remota | jq -r ".pins[] | select(.pin==$1) | .$2"; }
+  livecount() { api GET /control/remota | jq "[.pins[] | select(.live)] | length"; }
+  hookhas() { grep -q "\"type\":\"$1\"" "$WORK/hooks.log"; }
+  sensvals() { api GET /control/remota | jq -r '[.sensors[] | [.fields[] | select(.key != "humedad") | .value] | map(tostring) | join(",")] | join("|")'; }
+  cachepins() { jq -r '[.config.pines[].pin] | sort | map(tostring) | join(",")' "$WORK/gpio-estado.json" 2>/dev/null; }
+  check "Control: el agente anuncia GPIO y el hub lo lista" '[ "$(api GET /control | jq -r ".[] | select(.machineId==\"remota\") | .agent.gpio")" = true ]'
+  check "GPIO fuera del cabezal o modo desconocido → 400" '[ "$(api PUT /control/remota/pins/1 -o /dev/null -w "%{http_code}" -d "{\"mode\":\"salida\"}")" = 400 ] && [ "$(api PUT /control/remota/pins/17 -o /dev/null -w "%{http_code}" -d "{\"mode\":\"pwm\"}")" = 400 ]'
+  api PUT /control/remota/pins/17 -d '{"mode":"salida","name":"Relé bomba","confirm":false}' >/dev/null
+  api PUT /control/remota/pins/27 -d '{"mode":"entrada","name":"Puerta rack","pull":"abajo","kind":"puerta","alert":"en_1","onText":"Abierta","offText":"Cerrada"}' >/dev/null
+  api PUT /control/remota/pins/18 -d '{"mode":"salida","name":"Portón","kind":"pulsador","pulseMs":50}' >/dev/null
+  api PUT /control/remota/pins/22 -d '{"mode":"contador","name":"Medidor","pull":"abajo","factor":2,"unit":"kWh"}' >/dev/null
+  check "el agente aplica la configuración: los 4 GPIO informan su valor" 'wait_for "[ \"\$(livecount)\" = 4 ]"'
+  : > "$WORK/hooks.log"
+  check "encender la salida 17 cambia la entrada cableada 27, alerta y queda auditado" '[ "$(api POST /control/remota/pins/17/set -d "{\"value\":1}" | jq -r .value)" = 1 ] && wait_for "[ \"\$(pinval 27 value)\" = 1 ]" && wait_for "hookhas gpio_alerta" && grep gpio_alerta "$WORK/hooks.log" | grep -q "Puerta rack: Abierta" && api GET "/events?machine=remota" | jq -e "any(.[]; .kind==\"gpio_salida\" and (.detail|test(\"Relé bomba\")))" >/dev/null'
+  check "al apagarla la entrada vuelve a 0 y llega gpio_ok" '[ "$(api POST /control/remota/pins/17/set -d "{\"value\":0}" | jq -r .value)" = 0 ] && wait_for "[ \"\$(pinval 27 value)\" = 0 ]" && wait_for "hookhas gpio_ok"'
+  check "no se puede escribir una entrada ni un GPIO sin configurar" '[ "$(api POST /control/remota/pins/27/set -o /dev/null -w "%{http_code}" -d "{\"value\":1}")" = 400 ] && [ "$(api POST /control/remota/pins/5/set -o /dev/null -w "%{http_code}" -d "{\"value\":1}")" = 400 ]'
+  for i in 1 2 3; do api POST /control/remota/pins/18/pulse -d '{}' >/dev/null; done
+  check "tres pulsos del portón llegan al contador cableado (factor 2 ⇒ 1,5 kWh)" 'wait_for "[ \"\$(pinval 22 pulses)\" = 3 ]" && [ "$(pinval 22 total)" = 1.5 ]'
+  check "el escaneo encuentra BH1750, SHT3x, BME280 y DS18B20" '[ "$(api POST /control/remota/scan | jq -r "[.i2c[].address] + [.w1[].address] | join(\",\")")" = "0x23,0x44,0x76,28-00000a1b2c3d" ]'
+  api POST /control/remota/sensors -d '{"kind":"bme280","address":"0x76","name":"Rack"}' >/dev/null
+  api POST /control/remota/sensors -d '{"kind":"ds18b20","address":"28-00000a1b2c3d","name":"Agua"}' >/dev/null
+  check "sensor repetido → 409; dirección I2C inválida → 400" '[ "$(api POST /control/remota/sensors -o /dev/null -w "%{http_code}" -d "{\"kind\":\"bme280\",\"address\":\"0x76\"}")" = 409 ] && [ "$(api POST /control/remota/sensors -o /dev/null -w "%{http_code}" -d "{\"kind\":\"sht3x\",\"address\":\"0x99\"}")" = 400 ]'
+  check "los sensores informan (DS18B20 21,4 °C; BME280 25,1 °C y 1006,5 hPa)" 'wait_for_long "[ \"\$(sensvals)\" = \"21.4|25.1,1006.5\" ]"'
+  check "las lecturas quedan en Telemetría con nombre y unidad" '[ "$(api GET /telemetry/remota | jq -r ".metrics[] | select(.key==\"control.rack.temperatura\") | .label + \"|\" + .unit")" = "Rack · Temperatura|°C" ] && api GET /telemetry/remota | jq -e "any(.metrics[]; .key==\"control.gpio22.total\")" >/dev/null'
+  check "el agente guarda la configuración local (600) para arrancar sin hub" '[ "$(stat -c %a "$WORK/gpio-estado.json")" = 600 ] && [ "$(cachepins)" = "17,18,22,27" ]'
+  api POST /machines -d '{"name":"Pi hotel","id":"pi-hotel","clientId":"hotel-sur","services":[]}' >/dev/null
+  api PUT /control/pi-hotel/pins/17 -d '{"mode":"salida","name":"Luz lobby"}' >/dev/null
+  check "el cliente no ve equipos ajenos ni configura; accionar lo suyo sí pasa el permiso" '[ "$(scode h3 GET /control/remota)" = 404 ] && [ "$(sapi h3 GET /control | jq -r "[.[].machineId] | join(\",\")")" = pi-hotel ] && [ "$(scode h3 PUT /control/pi-hotel/pins/17 -d "{\"mode\":\"entrada\"}")" = 403 ] && [ "$(sapi h3 POST /control/pi-hotel/pins/17/set -d "{\"value\":1}" | jq -r .error)" = "el equipo no está conectado (agente fuera de línea)" ] && [ "$(sapi h3 GET /control/pi-hotel | jq "[.canConfigure, (.pins[0] | has(\"pull\"))] | map(tostring) | join(\",\")" -r)" = false,false ]'
+  api DELETE /machines/pi-hotel >/dev/null
+  check "liberar un GPIO lo quita del agente" '[ "$(api DELETE /control/remota/pins/18 | jq -r .deleted)" = 18 ] && wait_for "[ \"\$(cachepins)\" = 17,22,27 ]"'
+  api POST /machines -d '{"name":"Pi sin VNC","id":"pi-sin-vnc","services":[]}' >/dev/null
+  CTCODE=$(api POST /enrollments -d '{"machine":"pi-sin-vnc","control":true,"autoServices":false}' | jq -r .code)
+  check "código con control: el instalador Linux trae el agente aunque no haya VNC" 'curl -s -H "Content-Type: application/json" -H "X-Forwarded-For: 10.20.30.42" "$API/enroll" -d "{\"code\":\"$CTCODE\",\"platform\":\"linux\",\"hostname\":\"pi\"}" > "$WORK/ct-inst.sh" && bash -n "$WORK/ct-inst.sh" && grep -q "install_agent" "$WORK/ct-inst.sh" && grep -q "/descargas/iit-agente-linux-" "$WORK/ct-inst.sh"'
+  api DELETE /machines/pi-sin-vnc >/dev/null
   finrtc() { api GET "/events?machine=remota" | jq -r '.[] | select(.kind=="sesion_remota_fin") | .detail' | grep "WebRTC"; }
   check "la sesión directa queda auditada con su tráfico" 'wait_for "finrtc | grep -qE \" s · [1-9][0-9.]* (B|KB)\""'
   api POST /machines/remota/installer -d "{\"platform\":\"linux\",\"token\":\"$RTOKEN\"}" > "$WORK/inst-agente.sh"

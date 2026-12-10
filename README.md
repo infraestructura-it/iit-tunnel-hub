@@ -389,6 +389,25 @@ Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1
 
 Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Recibe QoS 0, 1 y 2; entrega a suscriptores con QoS 0. Sin sesiones persistentes ni mensajes retenidos. 10 conexiones y 50 mensajes por segundo por equipo; paquetes de hasta 256 KB.
 
+## Control de GPIO (Raspberry Pi)
+
+Ítem 🎛️ **Control** del menú (abre en pestaña nueva). Maneja los GPIO de las Raspberry Pi 3, 4 y 5 a través del agente **iit-agente ≥ 1.3**, sin Python y sin abrir puertos: el agente usa la interfaz de GPIO del kernel (`/dev/gpiochip*`, la misma de libgpiod), `/dev/i2c-*` y el driver 1-Wire, y habla con el hub por su WebSocket autenticado con el token de la máquina.
+
+- **Salidas**: *interruptor* (encendido/apagado) o *pulsador* (pulso de 50–10 000 ms y vuelve: portones, reinicios). Se pueden pedir confirmación, textos propios ("Encendida/Apagada") y *activo en bajo* (módulos de relé).
+- **Entradas**: contacto, puerta, movimiento (PIR), alarma, botón o nivel, con pull-up/pull-down y antirrebote. Cada cambio llega al instante; con *Alertar* (en cada cambio, al pasar a 1 o a 0) se avisa por los canales de Alertas (`gpio_alerta` / `gpio_ok`).
+- **Contadores de pulsos**: medidores de energía o agua. Total en la unidad que se configure (pulsos por unidad) y consumo por hora; *poner en cero* desde el panel.
+- **Sensores**: DS18B20 (1-Wire), SHT3x, BME280/BMP280 y BH1750 (I2C). *＋ Sensores* escanea el equipo y propone el tipo según la dirección.
+- Todo se configura desde el **cabezal de 40 pines** (numeración BCM; marca los pines con función especial: I2C, 1-Wire, UART, SPI, PWM).
+- Las lecturas (entradas y salidas 0/1, contadores y sensores) entran a **Telemetría** como `control.<…>`: historial, gráficas, umbrales y alertas sin configurar nada más.
+
+**Quién puede qué:** configurar pines y sensores es del personal (técnico y administrador) sobre sus equipos; **accionar** salidas lo puede hacer cualquiera que vea el equipo, también el usuario cliente desde su portal. Cada acción queda en la actividad con el usuario que la hizo.
+
+**Si se corta la conexión:** las salidas conservan su valor. El agente guarda la configuración y los últimos valores en `gpio-estado.json` (600, junto a `agente.json`) y la aplica al arrancar aunque no haya hub; si el equipo se reinició, cada salida toma su *estado al arrancar*; si solo se reinició el agente, recupera el valor que tenía.
+
+**Instalar:** en la ventana Control, *Instalar en el equipo* genera un código (opción `control`) y un comando para la Raspberry: reinstala el túnel y deja el agente como servicio aunque el equipo no tenga VNC. Para los sensores, active I2C (`sudo raspi-config nonint do_i2c 0`) y/o 1-Wire (`sudo raspi-config nonint do_onewire 0` y reiniciar).
+
+Variable: `CONTROL_SECONDS` (15, mínimo 5): cada cuánto informa el agente el estado y lee los sensores.
+
 ## Monitoreo SNMP (UPS, switches, impresoras, servidores)
 
 El hub consulta por SNMP los equipos de la **red local de cada sede** sin abrir puertos ni instalar nada nuevo: el frpc que ya está en la sede (Raspberry, PC) publica el UDP 161 de cada equipo como servicio privado `sudp`, y el **frpc interno del hub** (usuario `_hub`, token solo en memoria) es el único visitante permitido.
@@ -490,6 +509,12 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/telemetry/:id/credentials` | Activa la telemetría o rota la clave MQTT; devuelve `password` una sola vez |
 | PATCH | `/api/telemetry/:id` | `{enabled:false}`: desactiva y cierra sus conexiones MQTT |
 | PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position}` · borrar la métrica y su historial |
+| GET | `/api/control` · `/api/control/:id` | Equipos con su agente y conteos · pines (valor en vivo, contadores), sensores y chip de un equipo |
+| PUT / DELETE | `/api/control/:id/pins/:pin` | Configurar un GPIO (BCM 2–27): `{mode: salida\|entrada\|contador, name, pull, activeLow, initial, debounceMs, kind, pulseMs, confirm, alert, factor, unit, onText, offText}` · liberarlo (personal) |
+| POST | `/api/control/:id/pins/:pin/set` · `…/pulse` | Accionar una salida `{value: 0\|1}` · pulso `{ms?}` (cualquier rol que vea el equipo; auditado) |
+| POST | `/api/control/:id/pins/:pin/reset` | Poner un contador en cero (personal) |
+| POST | `/api/control/:id/scan` | Sensores 1-Wire y direcciones I2C que responden, con el tipo sugerido |
+| POST / PATCH / DELETE | `/api/control/:id/sensors[/:sid]` | Agregar `{kind, address, bus?, name}` · renombrar · quitar un sensor |
 | PATCH / DELETE | `/api/clients/:id` | `{name?, groupId?}`: renombrar (actualiza sus máquinas) y/o mover de grupo (`null` = sin grupo) · eliminar si no tiene máquinas (admin). POST también acepta `groupId` |
 | GET / POST | `/api/groups` | Grupos (admin: todos con conteo de clientes y máquinas; técnico y cliente: los de sus clientes) · crear `{name, color?, position?}` (admin) |
 | PATCH / DELETE | `/api/groups/:id` | `{name?, color?, position?}` (color `#RRGGBB`) · eliminar: sus clientes quedan sin grupo (admin) |

@@ -367,6 +367,8 @@ ${SERVICES_TABLE('services')}
   if (!enCols.has('reuse')) db.exec('ALTER TABLE enrollments ADD COLUMN reuse INTEGER NOT NULL DEFAULT 0');
   // telemetry: al canjear (Linux) activa la telemetría MQTT del equipo e instala su cliente (v2.1.1)
   if (!enCols.has('telemetry')) db.exec('ALTER TABLE enrollments ADD COLUMN telemetry INTEGER NOT NULL DEFAULT 0');
+  // control: al canjear (Linux) el instalador deja el agente para el control de GPIO aunque no haya VNC (v2.4)
+  if (!enCols.has('control')) db.exec('ALTER TABLE enrollments ADD COLUMN control INTEGER NOT NULL DEFAULT 0');
   return new Store(db);
 }
 
@@ -934,10 +936,10 @@ class Store {
 
   // ---------- códigos de instalación ----------
   createEnrollment(e) {
-    const r = this.db.prepare(`INSERT INTO enrollments (code_hash, hint, machine_id, client_id, server_addr, created_by, created_at, expires_at, services, visitor_id, auto_services, reuse, telemetry)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const r = this.db.prepare(`INSERT INTO enrollments (code_hash, hint, machine_id, client_id, server_addr, created_by, created_at, expires_at, services, visitor_id, auto_services, reuse, telemetry, control)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(e.codeHash, e.hint, e.machineId ?? null, e.clientId ?? null, e.serverAddr, e.createdBy ?? null, now(), e.expiresAt,
-        JSON.stringify(e.services || []), e.visitorId ?? null, e.autoServices ? 1 : 0, e.reuse ? 1 : 0, e.telemetry ? 1 : 0);
+        JSON.stringify(e.services || []), e.visitorId ?? null, e.autoServices ? 1 : 0, e.reuse ? 1 : 0, e.telemetry ? 1 : 0, e.control ? 1 : 0);
     return this.getEnrollment(Number(r.lastInsertRowid));
   }
   getEnrollment(id) { return this.db.prepare('SELECT * FROM enrollments WHERE id = ?').get(Number(id)) || null; }

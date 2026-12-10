@@ -37,8 +37,9 @@ const { CitaService, view: citaView, callView, phase: citaPhase } = require('./c
 const DC = require('./datacenter');
 const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
+const CT = require('./control');
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -231,7 +232,7 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null } = extra;
   /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
   const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
     ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
@@ -247,6 +248,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
   };
 
   /** Máquina visible para quien pregunta (404 si no la ve) y, si write, que pueda operarla (403). */
+  const hasControl = (id) => !!(control && (control.pins(id).length || control.sensors(id).length));
   const mustMachine = (id, ctx, { write = true } = {}) => {
     const m = store.getMachine(id);
     if (!m || !ctx.canSee(m)) throw new M.HttpError(404, `no existe la máquina "${id}"`);
@@ -474,8 +476,8 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     store.event(m.id, 'instalador_generado', `${platform} · servidor ${serverAddr}`, 0);
     const grants = store.accessOfVisitor(m.id);
     const snmp = store.snmpOf(m.id);
-    // El agente va en Windows (pantalla propia) y en Linux con VNC (puente directo)
-    const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || services.some((x) => browserKind(x) === 'vnc') };
+    // El agente va en Windows (pantalla propia), en Linux con VNC (puente directo) y donde hay control de GPIO
+    const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || services.some((x) => browserKind(x) === 'vnc') || hasControl(m.id) };
     return [200, P.build(m, services, config.frps, body.token, serverAddr, grants.length || snmp.length || mqttFor(m) ? M.accessToml(m, grants, snmp, mqttFor(m)) : '', agentOpts), {
       'content-type': P.type,
       'content-disposition': `attachment; filename="instalar-${m.id}.${P.ext}"`,
@@ -1225,6 +1227,125 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     return [200, { deleted: key }];
   });
 
+  // ---------- Control: GPIO de las Raspberry por el agente (v2.4) ----------
+
+  const mustControl = () => { if (!control) throw new M.HttpError(503, 'el control de GPIO no está disponible'); };
+  const ctl = async (fn) => {
+    try { return await fn(); } catch (e) { if (e instanceof CT.HttpErr) throw new M.HttpError(e.status, e.message); throw e; }
+  };
+  const controlView = (m, ctx) => control.view(m, { client: ctx.role === 'cliente' });
+  // Quién configura: personal con escritura sobre la máquina. Quién acciona: cualquiera que la vea (también el cliente).
+  const canConfigure = (m, ctx) => ctx.role !== 'cliente' && ctx.canWrite(m);
+
+  // Lista: el personal ve sus máquinas (para instalar/configurar); el cliente, solo las que tienen control configurado
+  route('GET', '/api/control', async (_req, _p, ctx) => {
+    mustControl();
+    const counts = control.counts();
+    const list = visibleMachines(ctx).map((m) => {
+      const ag = remote?.agentInfo(m.id) || null;
+      const c = counts.get(m.id) || { pins: 0, sensors: 0 };
+      return {
+        machineId: m.id, name: m.name, client: m.client, clientId: m.client_id, os: ag?.os || m.last_os || '',
+        agent: ag ? { online: true, version: ag.version, gpio: ag.caps.includes('gpio') } : { online: false },
+        pins: c.pins, sensors: c.sensors, lastAt: control.live.get(m.id)?.at || null,
+      };
+    });
+    return [200, ctx.role === 'cliente' ? list.filter((d) => d.pins || d.sensors) : list];
+  }, 'any');
+
+  route('GET', '/api/control/:id', async (_req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx, { write: false });
+    return [200, { ...controlView(m, ctx), canConfigure: canConfigure(m, ctx), canOperate: true }];
+  }, 'any');
+
+  route('PUT', '/api/control/:id/pins/:pin', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const prev = control.pin(m.id, p.pin);
+    const pin = await ctl(() => CT.normalizePin(p.pin, body, prev));
+    if (!prev && control.pins(m.id).length >= 26) throw M.bad('máximo 26 GPIO por equipo');
+    control.savePin(m.id, pin);
+    control.push(m.id);
+    store.event(m.id, prev ? 'gpio_editado' : 'gpio_configurado', `${pin.name} (GPIO ${pin.pin}) · ${pin.mode}`, 0);
+    return [200, control.pinView(m.id, control.pin(m.id, pin.pin))];
+  });
+
+  route('DELETE', '/api/control/:id/pins/:pin', async (_req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const prev = control.pin(m.id, p.pin);
+    if (!prev) throw new M.HttpError(404, `el GPIO ${p.pin} no está configurado`);
+    control.deletePin(m.id, p.pin);
+    control.push(m.id);
+    store.event(m.id, 'gpio_quitado', `${prev.name} (GPIO ${prev.pin})`, 0);
+    return [200, { deleted: prev.pin }];
+  });
+
+  // Accionar: cualquier rol que vea la máquina (también el cliente); queda auditado con el usuario
+  route('POST', '/api/control/:id/pins/:pin/set', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx, { write: false });
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const pin = await ctl(() => control.set(m.id, Number(p.pin), body.value));
+    return [200, control.pinView(m.id, pin)];
+  }, 'any');
+
+  route('POST', '/api/control/:id/pins/:pin/pulse', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx, { write: false });
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const pin = await ctl(() => control.pulse(m.id, Number(p.pin), body.ms));
+    return [200, control.pinView(m.id, pin)];
+  }, 'any');
+
+  route('POST', '/api/control/:id/pins/:pin/reset', async (_req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const pin = await ctl(() => control.resetCount(m.id, Number(p.pin)));
+    return [200, control.pinView(m.id, pin)];
+  });
+
+  route('POST', '/api/control/:id/scan', async (_req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    return [200, await ctl(() => control.scan(m.id))];
+  });
+
+  route('POST', '/api/control/:id/sensors', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const s = await ctl(() => control.addSensor(m.id, CT.normalizeSensor(body)));
+    control.push(m.id);
+    store.event(m.id, 'sensor_agregado', `${s.name} · ${s.kind} ${s.address}`, 0);
+    return [200, control.sensorView(m.id, s)];
+  });
+
+  route('PATCH', '/api/control/:id/sensors/:sid', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const prev = control.sensor(m.id, p.sid);
+    if (!prev) throw new M.HttpError(404, `no existe el sensor "${p.sid}"`);
+    const body = await readJson(req);
+    const s = await ctl(() => CT.normalizeSensor(body, prev));
+    return [200, control.sensorView(m.id, control.renameSensor(m.id, prev.id, s.name))];
+  });
+
+  route('DELETE', '/api/control/:id/sensors/:sid', async (_req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const prev = control.sensor(m.id, p.sid);
+    if (!prev) throw new M.HttpError(404, `no existe el sensor "${p.sid}"`);
+    control.deleteSensor(m.id, prev.id);
+    control.push(m.id);
+    store.event(m.id, 'sensor_quitado', `${prev.name} · ${prev.kind} ${prev.address}`, 0);
+    return [200, { deleted: prev.id }];
+  });
+
   // Ingesta: los sensores ENVÍAN sus lecturas con el token de la máquina (push).
   route('POST', '/api/dc/ingest', async (req) => {
     const id = String(req.headers['x-iit-machine'] || '').slice(0, 64);
@@ -1722,7 +1843,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     serverAddr: e.server_addr, createdBy: e.created_by, createdAt: e.created_at, expiresAt: e.expires_at,
     status: enrollStatus(e), usedAt: e.used_at, usedIp: e.used_ip, usedHost: e.used_host, usedMachine: e.used_machine,
     services: (() => { try { return JSON.parse(e.services || '[]'); } catch { return []; } })(), visitor: e.visitor_id || null,
-    autoServices: !!e.auto_services, reuse: !!e.reuse, telemetry: !!e.telemetry,
+    autoServices: !!e.auto_services, reuse: !!e.reuse, telemetry: !!e.telemetry, control: !!e.control,
   });
   /** Busca un código vigente. Devuelve { e } o { error } con un mensaje para mostrar en el equipo. */
   const findEnrollment = (raw, ip) => {
@@ -1765,6 +1886,8 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     // Telemetría MQTT: al canjear en Linux se activa (clave nueva) y el instalador deja el cliente funcionando
     const withTelemetry = body.telemetry === true;
     if (withTelemetry && !telemetry) throw M.bad('la telemetría MQTT está deshabilitada en este hub (MQTT_ENABLED=0)');
+    // Control de GPIO (v2.4): el instalador Linux deja el agente aunque el equipo no tenga VNC
+    const withControl = body.control === true;
     if (!machineId && body.visitor && (autoServices || services.some((x) => x.type === 'stcp'))) visitorId = mustMachine(String(body.visitor), ctx).id;
     const minutes = Math.min(Math.max(Math.round(Number(body.minutes) || E.MINUTES.def), E.MINUTES.min), E.MINUTES.max);
     const base = E.baseUrl(req, config);
@@ -1773,7 +1896,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const code = E.newCode();
     const norm = E.normalizeCode(code);
     const e = store.createEnrollment({
-      codeHash: E.hashCode(norm), hint: E.hintOf(norm), machineId, clientId, serverAddr, services, visitorId, autoServices, reuse, telemetry: withTelemetry,
+      codeHash: E.hashCode(norm), hint: E.hintOf(norm), machineId, clientId, serverAddr, services, visitorId, autoServices, reuse, telemetry: withTelemetry, control: withControl,
       createdBy: ctx.actor, expiresAt: Math.floor(Date.now() / 1000) + minutes * 60,
     });
     const target = (machineId ? 'reinstalar esta máquina'
@@ -1879,7 +2002,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const grants = store.accessOfVisitor(m.id);
     const snmpDevs = store.snmpOf(m.id);
     const svcsNow = store.servicesOf(m.id);
-    const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || svcsNow.some((x) => browserKind(x) === 'vnc') };
+    const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || svcsNow.some((x) => browserKind(x) === 'vnc') || !!e.control || hasControl(m.id) };
     // Telemetría (solo Linux por ahora): clave MQTT nueva que va dentro del instalador; antes de armar los accesos
     if (e.telemetry && telemetry) {
       if (platform === 'linux') {
@@ -2003,6 +2126,11 @@ function main() {
     };
     telemetry.onChange = (id) => remote.sendAgentConfig(id);
   }
+  // Control de GPIO (v2.4): la configuración va al agente al conectarse; sus lecturas alimentan Telemetría
+  const control = new CT.ControlService({ store, config, remote, telemetry, notify: (a) => monitor.notify(a) });
+  remote.onAgentHello = (id) => control.onHello(id);
+  remote.onAgentGpio = (id, m) => control.onAgentMessage(id, m);
+  remote.onAgentGone = (id) => control.onDisconnect(id);
   // Una sola vez: los SSH/VNC ya publicados deben volver a registrarse para admitir al hub como visitante
   if (!store.getSetting('remoto_hub_visitante')) {
     for (const id of new Set(store.listServices().filter(browserKind).map((s) => s.machine_id))) plugin.requestReload(id);
@@ -2022,7 +2150,7 @@ function main() {
     notify: (alert) => monitor.notify(alert),
   });
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');

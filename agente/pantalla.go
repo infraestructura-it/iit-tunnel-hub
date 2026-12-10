@@ -243,5 +243,8 @@ func capacidades() []string {
 	if tieneCapturaPantalla() {
 		caps = append(caps, "pantalla")
 	}
+	if gpioGlobal != nil { // v1.3: control de GPIO (Raspberry, o el simulador de pruebas)
+		caps = append(caps, "gpio")
+	}
 	return caps
 }
