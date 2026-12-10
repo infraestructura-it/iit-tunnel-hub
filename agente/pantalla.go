@@ -239,8 +239,9 @@ func min(a, b int) int {
 
 // capacidades anuncia al hub lo que el agente puede hacer además del puente VNC.
 func capacidades() []string {
+	caps := []string{"telemetria"} // v1.2: reporta CPU, memoria, disco y tiempo encendido si el hub lo pide
 	if tieneCapturaPantalla() {
-		return []string{"pantalla"}
+		caps = append(caps, "pantalla")
 	}
-	return nil
+	return caps
 }

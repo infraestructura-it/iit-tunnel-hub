@@ -72,6 +72,8 @@ const config = {
     tls: (env.MQTT_TLS ?? '1') !== '0',
     // Puerto local que abre el visitante del túnel en cada equipo (127.0.0.1:<puerto>)
     tunnelPort: int('MQTT_TUNNEL_PORT', 1883),
+    // Telemetría integrada del agente (iit-agente ≥ 1.2): segundos entre reportes
+    agentInterval: Math.max(10, int('TELEMETRY_AGENT_SECONDS', 30)),
   },
   // Binarios del agente que descargan los instaladores (agente/compilar.sh)
   agentDistDir: env.AGENT_DIST_DIR || path.join(__dirname, '..', '..', 'agente', 'dist'),

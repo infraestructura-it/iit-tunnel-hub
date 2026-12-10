@@ -33,7 +33,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
@@ -56,6 +56,10 @@ type msg struct {
 	Version  string             `json:"version,omitempty"`
 	OS       string             `json:"os,omitempty"`  // sistema del equipo (hola)
 	Cap      []string           `json:"cap,omitempty"` // capacidades del agente, p. ej. ["pantalla"] (hola)
+	// Telemetría (v1.2): el hub manda "config" con el intervalo en segundos (0 = no reportar) y el agente
+	// responde con "telemetria" y las lecturas
+	Intervalo int                `json:"intervalo,omitempty"`
+	Datos     map[string]float64 `json:"datos,omitempty"`
 }
 
 const chunk = 16 * 1024 // tamaño máximo por mensaje del canal de datos (compatible con todos los navegadores)
@@ -177,6 +181,10 @@ func run(cfg config) error {
 		}
 	}()
 
+	// Telemetría: arranca apagada; el hub la activa con "config" si el equipo la tiene activa en el panel
+	tmCfg := make(chan int, 4)
+	go bucleTelemetria(tmCfg, done, send)
+
 	sessions := map[string]*session{}
 	var smu sync.Mutex
 	defer func() {
@@ -206,6 +214,11 @@ func run(cfg config) error {
 				delete(sessions, m.ID)
 				smu.Unlock()
 			}()
+		case "config":
+			select {
+			case tmCfg <- m.Intervalo:
+			default:
+			}
 		case "cerrar":
 			smu.Lock()
 			if s := sessions[m.ID]; s != nil {

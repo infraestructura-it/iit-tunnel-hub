@@ -112,3 +112,7 @@ label.tm-check { font-size: 13px; color: var(--text); }
 @keyframes tm-pulse { 50% { opacity: .25; } }
 .tm-manual { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 .tm-manual summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+/* v2.2: comando por sistema (Linux: cliente MQTT · Windows: el agente) */
+.tm-plats { display: flex; gap: 8px; margin-bottom: 4px; }
+.tm-plat.hidden { display: none; }

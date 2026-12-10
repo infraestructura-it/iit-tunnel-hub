@@ -38,7 +38,7 @@ const DC = require('./datacenter');
 const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -1108,9 +1108,14 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const d = store.getTmDevice(m.id);
     let metrics = telemetry.metrics(m.id);
     const conns = broker ? broker.connected(m.id) : [];
+    const ag = remote?.agentInfo(m.id) || null;
+    const agentTm = !!(ag && ag.caps.includes('telemetria'));
     const v = {
       machineId: m.id, name: m.name, client: m.client, clientId: m.client_id, machineEnabled: !!m.enabled,
-      configured: !!d, enabled: !!d?.enabled, online: conns.length > 0, lastSeen: telemetry.lastSeen(m.id),
+      configured: !!d, enabled: !!d?.enabled, online: conns.length > 0 || (agentTm && !!d?.enabled), lastSeen: telemetry.lastSeen(m.id),
+      os: ag?.os || m.last_os || '',
+      // Agente del equipo: si es ≥ 1.2 reporta la telemetría por su cuenta (Windows)
+      agent: ag ? { online: true, version: ag.version, telemetry: agentTm } : { online: false },
     };
     if (ctx.role === 'cliente') return { ...v, metrics: metrics.filter((x) => !x.hidden) };
     return { ...v, metrics, connections: conns, rotatedAt: d?.rotated_at ?? null, connection: tmConnection(m) };
@@ -1882,7 +1887,10 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
         agentOpts.telemetry = { password: telemetry.rotateSecret(m.id), port: config.mqtt.tunnelPort };
         store.event(m.id, had ? 'telemetria_clave_rotada' : 'telemetria_activada', `instalación con código …${e.hint}`, 0);
       } else {
-        store.event(m.id, 'telemetria_omitida', 'el cliente de telemetría por ahora es solo para Linux / Raspberry', 0);
+        // Windows: la reporta el propio agente (iit-agente ≥ 1.2, que el instalador deja siempre en Windows)
+        const had = store.getTmDevice(m.id);
+        telemetry.rotateSecret(m.id);
+        store.event(m.id, had ? 'telemetria_clave_rotada' : 'telemetria_activada', `por el agente · instalación con código …${e.hint}`, 0);
       }
     }
     const text = P.build(m, svcsNow, config.frps, token, e.server_addr, grants.length || snmpDevs.length || mqttFor(m) ? M.accessToml(m, grants, snmpDevs, mqttFor(m)) : '', agentOpts);
@@ -1986,6 +1994,15 @@ function main() {
     ],
   });
   const plugin = createPluginHandler(store, frps, { hub: hubFrpc, mqttTunnel: () => (telemetry ? telemetry.tunnelSecret() : null) });
+  // Telemetría integrada del agente (Windows y Linux con agente ≥ 1.2): reporta por su WebSocket con el token de la máquina
+  if (telemetry) {
+    remote.telemetryInterval = (id) => (store.getTmDevice(id)?.enabled ? config.mqtt.agentInterval : 0);
+    remote.onTelemetry = (id, datos) => {
+      if (!store.getTmDevice(id)?.enabled) return;
+      telemetry.ingest(id, `iit/${id}/agente`, JSON.stringify(datos));
+    };
+    telemetry.onChange = (id) => remote.sendAgentConfig(id);
+  }
   // Una sola vez: los SSH/VNC ya publicados deben volver a registrarse para admitir al hub como visitante
   if (!store.getSetting('remoto_hub_visitante')) {
     for (const id of new Set(store.listServices().filter(browserKind).map((s) => s.machine_id))) plugin.requestReload(id);
