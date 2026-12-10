@@ -91,7 +91,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (322 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (326 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -190,6 +190,7 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Nombre único **sin distinguir mayúsculas ni acentos** (`groupByName` normaliza en JS: `COLLATE NOCASE` de SQLite solo cubre ASCII).
 - Borrar un grupo pone `group_id = NULL` en sus clientes (en transacción) y no borra clientes ni máquinas.
 - Panel: `buildSections()` agrupa por grupo (orden `position`, nombre; "Sin grupo" al final) y por cliente ("Sin cliente" al final). Cada grupo es un `<tbody class="group-body">` con fila de grupo (plegable) y filas de cliente. Plegados y filtro de grupo se guardan en `localStorage` (`iit-hub-vista`, con try/catch). Con búsqueda activa no se pliega nada. Sin grupos creados, la barra de grupos se oculta y solo hay subtítulos por cliente.
+- Mover una máquina de grupo = cambiarle el cliente: el detalle de la máquina (`clientSection` en `app.js`) tiene el selector **Cliente y grupo** (staff). Usa `PATCH /api/machines/:id` con `clientId` (o `client: ''` para dejarla sin cliente, solo admin; "+ Nuevo cliente…" manda `client: <nombre>` y el admin lo crea al vuelo). `resolveClient` aplica los permisos: el técnico solo elige sus clientes (ajeno ⇒ 404) y no puede dejarla sin cliente (400). El id de la máquina no cambia.
 - Eventos: `grupo_creado`, `grupo_renombrado`, `grupo_eliminado`, `cliente_grupo`.
 - Versión del hub: `VERSION` en `server.js` (2.0.x), también en `/api/summary` y `/api/health`; el panel la muestra en la barra lateral.
 - Cambio de contraseña obligatorio: mientras `mustChangePassword`, `refresh()` no consulta (el servidor responde 403 a todo) y `openAccount(true)` no reinicia el formulario si ya está abierto; antes, la actualización cada 5 s borraba lo que la persona escribía.

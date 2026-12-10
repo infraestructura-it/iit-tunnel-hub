@@ -36,7 +36,7 @@ const INC = require('./incidents');
 const { CitaService, view: citaView, callView, phase: citaPhase } = require('./citas');
 const DC = require('./datacenter');
 
-const VERSION = '2.0.1';
+const VERSION = '2.0.2';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
