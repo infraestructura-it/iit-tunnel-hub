@@ -304,17 +304,34 @@ async function showActivate(d) {
     $('#tm-c-body').innerHTML = `<div class="error">${esc(e.message)}</div>`;
     return;
   }
-  const cmd = r.commands.linux;
+  // Linux/Raspberry: cliente Python por el túnel MQTT. Windows: el propio agente iit-agente (≥ 1.2) reporta
+  // CPU, memoria, disco y tiempo encendido por su conexión con el hub, sin instalar nada aparte.
+  const win = (d.os || '').toLowerCase() === 'windows';
+  const block = (plat) => {
+    const cmd = r.commands[plat];
+    const w = plat === 'windows';
+    return `<div class="tm-plat ${w === win ? '' : 'hidden'}" data-plat="${plat}">
+      <div class="tm-one-step"><span>1</span>${w
+        ? `En <b>${esc(d.name)}</b> abra <b>PowerShell como administrador</b> y pegue este comando:`
+        : `Abra una terminal en <b>${esc(d.name)}</b> (Linux / Raspberry) y pegue este comando:`}</div>
+      <div class="code-block big"><pre>${esc(cmd)}</pre><button class="btn primary small" data-copy="${esc(cmd)}">Copiar</button></div>
+      <div class="tm-one-step"><span>2</span>${w
+        ? 'Listo. El comando reinstala el túnel y el agente del equipo (iit-agente 1.2): el agente envía CPU, memoria, disco y tiempo encendido por su propia conexión con el hub. No usa Python ni clave MQTT.'
+        : 'Listo. El comando reinstala el túnel del equipo con el broker MQTT, instala el cliente de telemetría con su clave (no hay que copiarla) y queda enviando cada 30 s.'}</div>
+    </div>`;
+  };
   $('#tm-c-body').innerHTML = `
     <div class="tm-one">
-      <div class="tm-one-step"><span>1</span>Abra una terminal en <b>${esc(d.name)}</b> (Linux / Raspberry) y pegue este comando:</div>
-      <div class="code-block big"><pre>${esc(cmd)}</pre><button class="btn primary small" data-copy="${esc(cmd)}">Copiar</button></div>
+      <div class="tm-plats">
+        <button class="btn small ${win ? '' : 'primary'}" data-plat-tab="linux">🐧 Linux / Raspberry</button>
+        <button class="btn small ${win ? 'primary' : ''}" data-plat-tab="windows">🪟 Windows</button>
+      </div>
+      ${block('linux')}${block('windows')}
       <div class="hint">Código de un solo uso · vence en <b id="tm-one-left">30:00</b>${r.loopback ? ' · ⚠ el hub se abrió por 127.0.0.1: el equipo no lo va a alcanzar' : ''}</div>
-      <div class="tm-one-step"><span>2</span>Listo. El comando reinstala el túnel del equipo con el broker MQTT, instala el cliente de telemetría con su clave (no hay que copiarla) y queda enviando cada 30 s.</div>
       <div class="tm-one-status" id="tm-one-status"><span class="tm-dot wait"></span> Esperando que el equipo envíe datos…</div>
     </div>
     <details class="tm-manual">
-      <summary>Otros equipos: ESP32, Node-RED, PLC, Windows o configuración a mano</summary>
+      <summary>Otros equipos: ESP32, Node-RED, PLC o configuración a mano</summary>
       <p class="hint">Genera una clave MQTT para ponerla en el dispositivo. Si este equipo ya usa telemetría, la clave actual deja de servir.</p>
       <button class="btn small" data-act="manual">Generar clave MQTT manual</button>
     </details>`;
@@ -401,12 +418,24 @@ document.addEventListener('click', async (e) => {
   const met = t.closest('[data-metric]');
   if (met) return openMetric(met.dataset.metric);
   if (t.closest('[data-close]') || t.classList.contains('overlay')) { t.closest('.overlay')?.classList.add('hidden'); stopActivate(); return; }
+  const pt = t.closest('[data-plat-tab]');
+  if (pt) {
+    document.querySelectorAll('[data-plat-tab]').forEach((b) => b.classList.toggle('primary', b === pt));
+    document.querySelectorAll('.tm-plat').forEach((x) => x.classList.toggle('hidden', x.dataset.plat !== pt.dataset.platTab));
+    return;
+  }
   const cp = t.closest('[data-copy]');
   if (cp) { try { await navigator.clipboard.writeText(cp.dataset.copy); toast('Copiado'); } catch { toast('No se pudo copiar: selecciónelo a mano', true); } return; }
   const act = t.closest('[data-act]')?.dataset.act;
   if (!act) return;
   const d = cur();
   try {
+    // El agente del equipo (≥ 1.2) ya está conectado: basta activarla, sin reinstalar ni comandos
+    if (act === 'enable' && d.agent?.telemetry) {
+      await api('POST', `/telemetry/${encodeURIComponent(d.machineId)}/credentials`);
+      toast(`Telemetría activada: el agente de ${d.name} empieza a enviar datos`);
+      st.seriesAt = 0; return load();
+    }
     if ((act === 'enable' || act === 'howto') && role() === 'admin') return showActivate(d);
     if (act === 'enable' || act === 'rotate' || act === 'manual') {
       if (act !== 'enable' && !confirm('¿Generar una clave MQTT nueva para configurarla a mano? La actual deja de servir y el equipo que la use deja de enviar hasta que se la cambie.')) return;

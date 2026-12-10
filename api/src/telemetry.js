@@ -22,7 +22,7 @@ const MAX_POINTS = 360;
 const FLUSH_MS = 15_000;
 const STALE_SECONDS = 300;
 const KEY_RE = /^[a-z0-9_][a-z0-9_.-]{0,62}$/;
-const GROUP_WORDS = new Set(['datos', 'data', 'telemetria', 'telemetry']);
+const GROUP_WORDS = new Set(['datos', 'data', 'telemetria', 'telemetry', 'agente']);
 
 const now = () => Math.floor(Date.now() / 1000);
 const minuteOf = (ts) => ts - (ts % 60);
@@ -128,6 +128,7 @@ class TelemetryService {
     this.broker = null;
     this.timer = null;
     this.stats = { messages: 0, readings: 0, ignored: 0 };
+    this.onChange = () => {}; // (machineId) al activar, rotar o desactivar: avisa al agente del equipo
   }
 
   start() {
@@ -153,12 +154,14 @@ class TelemetryService {
     const secret = M.newToken();
     this.store.setTmSecret(machineId, M.hashToken(secret));
     for (const s of this.broker?.sessions || []) if (s.user === machineId) s.socket.destroy(); // la clave vieja deja de servir
+    this.onChange(machineId);
     return secret;
   }
 
   disable(machineId) {
     this.store.setTmEnabled(machineId, false);
     for (const s of this.broker?.sessions || []) if (s.user === machineId) s.socket.destroy();
+    this.onChange(machineId);
   }
 
   /** Clave del túnel privado stcp "mqtt" del hub (la comparten los equipos con telemetría activa). */

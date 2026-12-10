@@ -48,6 +48,9 @@ class RemoteService {
     this.tickets = new Map(); // ticket → { machineId, serviceId, kind, actor, exp }
     this.sessions = new Set();
     this.agents = new Map(); // máquina → { ws, version, since, ip, pending: Map(id → handler) }
+    // Telemetría integrada del agente (v2.2): cada cuántos segundos reporta (0 = apagada) y qué hacer con los datos
+    this.telemetryInterval = () => 0;
+    this.onTelemetry = null;
   }
 
   // ---------- agente WebRTC del equipo ----------
@@ -65,6 +68,17 @@ class RemoteService {
         a.os = String(m.os || '').slice(0, 20);
         a.caps = Array.isArray(m.cap) ? m.cap.map((x) => String(x).slice(0, 20)).slice(0, 8) : [];
         if (m.version) a.version = String(m.version).slice(0, 20);
+        this.sendAgentConfig(machineId);
+        return;
+      }
+      if (m && m.type === 'telemetria') {
+        // Como mucho una lectura cada 5 s por agente (el intervalo mínimo que pide el hub es 10 s)
+        const t = Date.now();
+        if (t - (a.tmAt || 0) < 5000) return;
+        if (a.caps.includes('telemetria') && m.datos && typeof m.datos === 'object' && !Array.isArray(m.datos)) {
+          a.tmAt = t;
+          try { this.onTelemetry?.(machineId, m.datos); } catch (e) { this.log.error?.(`telemetría del agente: ${e.message}`); }
+        }
         return;
       }
       const h = m && a.pending.get(String(m.id || ''));
@@ -75,6 +89,20 @@ class RemoteService {
       for (const h of a.pending.values()) h({ type: 'error', message: 'el agente del equipo se desconectó' });
       a.pending.clear();
     });
+  }
+
+  /** Le dice al agente cada cuántos segundos reportar telemetría (0 = no reportar). Se llama al conectar y al activar/desactivar. */
+  sendAgentConfig(machineId) {
+    const a = this.agents.get(machineId);
+    if (!a || !a.caps.includes('telemetria')) return false;
+    const n = Math.max(0, Math.floor(Number(this.telemetryInterval(machineId)) || 0));
+    try { a.ws.send(JSON.stringify({ type: 'config', intervalo: n })); return true; } catch { return false; }
+  }
+
+  /** ¿El agente del equipo puede reportar telemetría (agente ≥ 1.2)? */
+  agentCanTelemetry(machineId) {
+    const a = this.agents.get(machineId);
+    return !!(a && a.caps.includes('telemetria'));
   }
 
   agentInfo(machineId) {

@@ -383,7 +383,9 @@ Queda como servicio `iit-telemetria` (systemd) y publica cada 30 s CPU, carga, m
 
 **Permisos:** activar, rotar, desactivar y editar métricas es del personal (admin y técnicos, sobre sus clientes); el usuario de cliente ve las gráficas de sus equipos.
 
-Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1), `MQTT_TLS_PORT` (8883), `MQTT_TLS_HOST` (0.0.0.0), `MQTT_TUNNEL_PORT` (1883: puerto local que abre el visitante en cada equipo).
+Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1), `MQTT_TLS_PORT` (8883), `MQTT_TLS_HOST` (0.0.0.0), `MQTT_TUNNEL_PORT` (1883: puerto local que abre el visitante en cada equipo), `TELEMETRY_AGENT_SECONDS` (30, mínimo 10: cada cuánto reporta el agente `iit-agente`).
+
+**Equipos Windows (v2.2):** no usan MQTT ni Python: el agente `iit-agente` ≥ 1.2 (el instalador Windows lo deja siempre) envía CPU, memoria, disco y tiempo encendido por su propia conexión con el hub. Basta reinstalar con un código con *Telemetría* marcada (o, si el agente ya es 1.2, pulsar *Activar* en la ventana Telemetría).
 
 Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Recibe QoS 0, 1 y 2; entrega a suscriptores con QoS 0. Sin sesiones persistentes ni mensajes retenidos. 10 conexiones y 50 mensajes por segundo por equipo; paquetes de hasta 256 KB.
 

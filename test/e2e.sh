@@ -650,11 +650,19 @@ if [ -x "$AGENTE" ]; then
   # IIT_AGENTE_PANTALLA_TEST habilita la pantalla sintética del agente (captura propia) para probar esa vía
   IIT_AGENTE_PANTALLA_TEST=1 "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
   check "el agente se conecta con el token de la máquina" 'wait_for "[ \"\$(api GET /machines/remota | jq -r .agent.online)\" = true ]"'
-  check "el agente anuncia sistema y capacidad de pantalla" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:pantalla\" ]"'
+  check "el agente anuncia sistema y capacidad de pantalla" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla\" ]"'
   check "compartir pantalla con el agente se ofrece por WebRTC" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r "[.kind, (.webrtc|tostring)] | join(\",\")")" = "pantalla,true" ]'
   check "pantalla del agente: init, mosaicos JPEG y envío de entrada por WebRTC" '"$AGENTE" probar "$WSU$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r .ticket)" pantalla | grep -q "^OK"'
   check "con agente, la pantalla se ofrece por WebRTC; con transport=tunnel, por el túnel" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\"}" | jq -r .webrtc)" = true ] && [ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\",\"transport\":\"tunnel\"}" | jq -r .webrtc)" = false ]'
   check "VNC por WebRTC directo: oferta, respuesta del agente, canal rfb, saludo y eco" '"$AGENTE" probar "$WSU$(api POST /machines/remota/remote -d "{\"service\":\"vnc\"}" | jq -r .ticket)" | grep -q "^OK"'
+  # Telemetría integrada en el agente (v2.2): sin MQTT ni Python; el hub le pide reportar al activarla
+  check "sin telemetría activa el agente no reporta" 'sleep 1; [ "$(api GET /telemetry/remota | jq "(.metrics // []) | length")" = 0 ]'
+  api POST /telemetry/remota/credentials >/dev/null
+  check "al activar la telemetría el agente reporta CPU, memoria, disco y tiempo encendido" 'wait_for "[ \"\$(api GET /telemetry/remota | jq -r \"[.metrics[].key] | sort | join(\\\",\\\")\")\" = \"cpu,disco,memoria,uptime\" ]"'
+  check "la vista de telemetría muestra el agente como fuente en línea" '[ "$(api GET /telemetry/remota | jq -r "[.agent.online, .agent.telemetry, .os] | map(tostring) | join(\",\")")" = "true,true,linux" ]'
+  check "las lecturas del agente quedan en rango (0–100 %)" '[ "$(api GET /telemetry/remota | jq "[.metrics[] | select(.key != \"uptime\") | .value | select(. < 0 or . > 100)] | length")" = 0 ]'
+  api PATCH /telemetry/remota -d '{"enabled":false}' >/dev/null
+  check "desactivar la telemetría la apaga en el agente (el agente sigue conectado)" '[ "$(api GET /telemetry/remota | jq -r "[.online, .agent.online] | map(tostring) | join(\",\")")" = "false,true" ]'
   finrtc() { api GET "/events?machine=remota" | jq -r '.[] | select(.kind=="sesion_remota_fin") | .detail' | grep "WebRTC"; }
   check "la sesión directa queda auditada con su tráfico" 'wait_for "finrtc | grep -qE \" s · [1-9][0-9.]* (B|KB)\""'
   api POST /machines/remota/installer -d "{\"platform\":\"linux\",\"token\":\"$RTOKEN\"}" > "$WORK/inst-agente.sh"
@@ -816,7 +824,7 @@ TMPW3=$(grep -o "IIT_CLAVE='[A-Za-z0-9_-]*'" "$WORK/tm-inst.sh" | cut -d"'" -f2)
 check "código con telemetría: el instalador Linux trae el túnel MQTT y el cliente con la clave" 'bash -n "$WORK/tm-inst.sh" && grep -q "install_telemetry; exit 0" "$WORK/tm-inst.sh" && grep -q "serverName = \"mqtt\"" "$WORK/tm-inst.sh" && grep -q "/clientes/iit-telemetria.py" "$WORK/tm-inst.sh" && [ ${#TMPW3} -ge 40 ]'
 check "la clave del instalador entra al broker y la anterior deja de servir" 'tmpub "$TMPW3" temp 21 && [ "$(tmval temp value)" = 21 ] && ! tmpub "$TMPW2" temp 22'
 TMCODE2=$(api POST /enrollments -d "{\"machine\":\"$TMID\",\"telemetry\":true,\"autoServices\":false}" | jq -r .code)
-check "en Windows el código con telemetría no toca la clave (cliente solo Linux) y lo registra" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -H "X-Forwarded-For: 10.20.30.40" "$API/enroll" -d "{\"code\":\"$TMCODE2\",\"platform\":\"windows\",\"hostname\":\"sensor\"}")" = 200 ] && tmpub "$TMPW3" temp 20 && api GET "/events?machine=$TMID" | jq -r ".[].kind" | grep -q telemetria_omitida'
+check "en Windows el código con telemetría la activa para el agente (sin clave en el instalador)" 'curl -s -H "Content-Type: application/json" -H "X-Forwarded-For: 10.20.30.40" "$API/enroll" -d "{\"code\":\"$TMCODE2\",\"platform\":\"windows\",\"hostname\":\"sensor\"}" > "$WORK/tm-inst.ps1" && ! grep -q "IIT_CLAVE" "$WORK/tm-inst.ps1" && ! tmpub "$TMPW3" temp 20 && api GET "/events?machine=$TMID" | jq -r ".[] | select(.kind==\"telemetria_clave_rotada\") | .detail" | grep -q "por el agente"'
 api PATCH /telemetry/$TMID -d '{"enabled":false}' >/dev/null
 check "desactivar corta la telemetría y quita el visitante de los accesos" '! tmpub "$TMPW3" temp 24 && ! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
 check "el frpc de una máquina no puede publicar un servicio llamado como el del hub" 'api GET "/events?machine=$TMID" | jq -e "length > 0" >/dev/null && [ "$(curl -s -X POST -H "content-type: application/json" "http://127.0.0.1:19000/frp/handler?op=NewProxy" -d "{\"content\":{\"user\":{\"user\":\"_hub\"},\"proxy_name\":\"_hub.otro\",\"proxy_type\":\"tcp\"}}" | jq -r .reject)" = true ]'
