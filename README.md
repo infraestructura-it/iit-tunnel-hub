@@ -408,6 +408,18 @@ Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Re
 
 Variable: `CONTROL_SECONDS` (15, mínimo 5): cada cuánto informa el agente el estado y lee los sensores.
 
+### Panel local en la Raspberry (v2.5)
+
+La misma vista de Control, servida por el agente **iit-agente ≥ 1.4** en la propia Raspberry: para una **pantalla en el tablero** (modo kiosco) o para operar desde la **red local aunque no haya internet**. Se enciende y se ajusta desde el hub (Control → *🖥 Panel local*):
+
+- **Acceso**: *solo en el equipo* (`http://127.0.0.1:8085`, para la pantalla conectada a la Pi) o *red local* (`http://<ip-de-la-pi>:8085`).
+- **Modo**: *ver y accionar* o *solo ver*.
+- **PIN** de 4 a 12 dígitos (obligatorio desde la red local). El hub guarda solo su huella (PBKDF2) y el equipo nunca conoce el PIN; 5 intentos fallidos bloquean unos minutos.
+- Los nombres de los pines, textos y sensores salen del hub; el panel local no cambia la configuración, solo acciona salidas.
+- Cada acción local queda en la actividad del hub con la IP de quien la hizo; sin internet se guarda y se envía al volver la conexión.
+
+El diálogo muestra las direcciones donde quedó el panel y el comando para abrirlo en modo kiosco al encender la Raspberry. En la LAN la conexión es http: úselo en redes de confianza.
+
 ## Monitoreo SNMP (UPS, switches, impresoras, servidores)
 
 El hub consulta por SNMP los equipos de la **red local de cada sede** sin abrir puertos ni instalar nada nuevo: el frpc que ya está en la sede (Raspberry, PC) publica el UDP 161 de cada equipo como servicio privado `sudp`, y el **frpc interno del hub** (usuario `_hub`, token solo en memoria) es el único visitante permitido.
@@ -515,6 +527,7 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/control/:id/pins/:pin/reset` | Poner un contador en cero (personal) |
 | POST | `/api/control/:id/scan` | Sensores 1-Wire y direcciones I2C que responden, con el tipo sugerido |
 | POST / PATCH / DELETE | `/api/control/:id/sensors[/:sid]` | Agregar `{kind, address, bus?, name}` · renombrar · quitar un sensor |
+| PUT | `/api/control/:id/local` | Panel local del equipo `{enabled, access: equipo\|red, mode: control\|lectura, port, pin?}` (`pin: null` lo quita; nunca se devuelve) |
 | PATCH / DELETE | `/api/clients/:id` | `{name?, groupId?}`: renombrar (actualiza sus máquinas) y/o mover de grupo (`null` = sin grupo) · eliminar si no tiene máquinas (admin). POST también acepta `groupId` |
 | GET / POST | `/api/groups` | Grupos (admin: todos con conteo de clientes y máquinas; técnico y cliente: los de sus clientes) · crear `{name, color?, position?}` (admin) |
 | PATCH / DELETE | `/api/groups/:id` | `{name?, color?, position?}` (color `#RRGGBB`) · eliminar: sus clientes quedan sin grupo (admin) |

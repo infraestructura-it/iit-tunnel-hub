@@ -113,6 +113,38 @@
     </div>
   </div>
 
+  <!-- Panel local del agente (lo gobierna el hub) -->
+  <div id="ct-local-modal" class="overlay hidden">
+    <div class="modal ct-modal">
+      <div class="tm-modal-head">
+        <div><h2>Panel local en el equipo</h2><div class="sub" id="ct-l-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <p class="hint">La misma vista de Control servida por el agente en la Raspberry: para una pantalla en el tablero o para operar desde la red local <b>aunque no haya internet</b>. La configuración de los pines sigue saliendo de aquí y cada acción local queda en la actividad.</p>
+      <div class="ct-l-status" id="ct-l-status"></div>
+      <form id="ct-local-form" autocomplete="off">
+        <label class="tm-check ct-big"><input type="checkbox" name="enabled"> Panel local encendido</label>
+        <div class="row">
+          <div class="field"><label>Acceso</label><select name="access"><option value="equipo">Solo en el equipo (pantalla)</option><option value="red">Red local (LAN)</option></select></div>
+          <div class="field"><label>Modo</label><select name="mode"><option value="control">Ver y accionar</option><option value="lectura">Solo ver</option></select></div>
+          <div class="field"><label>Puerto</label><input name="port" inputmode="numeric" placeholder="8085"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>PIN (4 a 12 dígitos)</label><input name="pin" inputmode="numeric" maxlength="12" autocomplete="new-password" placeholder="dejar vacío para conservar"></div>
+          <div class="field ct-pin-state"><label>&nbsp;</label><span id="ct-l-pinset"></span> <button type="button" class="btn small danger hidden" id="ct-l-nopin">Quitar PIN</button></div>
+        </div>
+        <div class="hint">Desde la red local el PIN es obligatorio. El hub guarda solo su huella (PBKDF2) y el equipo nunca lo conoce. La conexión en la LAN es http: úselo en redes de confianza.</div>
+        <div class="error" id="ct-l-error"></div>
+        <div class="actions"><div class="spacer"></div><button class="btn primary small" type="submit">Guardar</button></div>
+      </form>
+      <details class="ct-help" id="ct-l-kiosk">
+        <summary>Pantalla en modo kiosco (Raspberry Pi OS con escritorio)</summary>
+        <p>Para que la pantalla del tablero abra el panel al encender (en la Raspberry, con el usuario del escritorio; en imágenes antiguas el navegador se llama <code>chromium-browser</code>):</p>
+        <pre id="ct-l-kcmd"></pre>
+      </details>
+    </div>
+  </div>
+
   <!-- Instalar el agente con un comando -->
   <div id="ct-inst-modal" class="overlay hidden">
     <div class="modal ct-modal">

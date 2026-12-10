@@ -114,6 +114,27 @@ function normalizeSensor(body = {}, prev = null) {
   return { kind, address, bus, name };
 }
 
+const PIN_ITER = 60000;
+const PIN_RE = /^\d{4,12}$/;
+
+/** Valida el panel local. pin: undefined o '' conserva, null lo quita, '1234' lo cambia. */
+function normalizeLocal(body = {}, prev = null) {
+  const enabled = body.enabled !== undefined ? !!body.enabled : !!prev?.enabled;
+  const port = intIn(body.port !== undefined ? body.port : prev?.port, 'puerto', 1024, 65535, 8085);
+  const access = oneOf(body.access !== undefined ? body.access : prev?.access, ['equipo', 'red'], 'acceso', 'equipo');
+  const mode = oneOf(body.mode !== undefined ? body.mode : prev?.mode, ['control', 'lectura'], 'modo', 'control');
+  let pin = { salt: prev?.pin_salt || null, hash: prev?.pin_hash || null, iter: prev?.pin_iter || null };
+  if (body.pin === null) pin = { salt: null, hash: null, iter: null };
+  else if (body.pin !== undefined && body.pin !== '') {
+    const p = String(body.pin);
+    if (!PIN_RE.test(p)) throw bad('el PIN debe tener entre 4 y 12 dígitos');
+    const salt = crypto.randomBytes(16);
+    pin = { salt: salt.toString('hex'), hash: crypto.pbkdf2Sync(p, salt, PIN_ITER, 32, 'sha256').toString('hex'), iter: PIN_ITER };
+  }
+  if (enabled && access === 'red' && !pin.hash) throw bad('el acceso desde la red local exige un PIN');
+  return { enabled, port, access, mode, pin };
+}
+
 class ControlService {
   constructor({ store, config = {}, remote, telemetry = null, notify = () => {}, log = console }) {
     this.store = store;
@@ -156,6 +177,18 @@ class ControlService {
         position    INTEGER NOT NULL DEFAULT 0,
         updated_at  INTEGER NOT NULL,
         PRIMARY KEY (machine_id, pin)
+      );
+      -- Panel local del agente (v2.5): lo gobierna el hub. El PIN se guarda solo como PBKDF2-SHA256 con sal
+      CREATE TABLE IF NOT EXISTS gpio_panels (
+        machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+        enabled    INTEGER NOT NULL DEFAULT 0,
+        port       INTEGER NOT NULL DEFAULT 8085,
+        access     TEXT NOT NULL DEFAULT 'equipo',     -- equipo (solo la pantalla de la Pi) | red (LAN)
+        mode       TEXT NOT NULL DEFAULT 'control',    -- control | lectura
+        pin_salt   TEXT,
+        pin_hash   TEXT,
+        pin_iter   INTEGER,
+        updated_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS gpio_sensors (
         machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
@@ -224,6 +257,25 @@ class ControlService {
     return this.sensor(machineId, id);
   }
 
+  panel(machineId) { return this.db.prepare('SELECT * FROM gpio_panels WHERE machine_id = ?').get(machineId) || null; }
+
+  savePanel(machineId, l) {
+    this.db.prepare(`INSERT INTO gpio_panels (machine_id, enabled, port, access, mode, pin_salt, pin_hash, pin_iter, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (machine_id) DO UPDATE SET enabled = excluded.enabled, port = excluded.port, access = excluded.access, mode = excluded.mode,
+        pin_salt = excluded.pin_salt, pin_hash = excluded.pin_hash, pin_iter = excluded.pin_iter, updated_at = excluded.updated_at`)
+      .run(machineId, l.enabled ? 1 : 0, l.port, l.access, l.mode, l.pin.salt, l.pin.hash, l.pin.iter, now());
+    return this.panel(machineId);
+  }
+
+  panelView(machineId, live = this.live.get(machineId)) {
+    const p = this.panel(machineId);
+    const st = live?.local && typeof live.local === 'object' ? live.local : null;
+    return {
+      enabled: !!p?.enabled, port: p?.port || 8085, access: p?.access || 'equipo', mode: p?.mode || 'control', pinSet: !!p?.pin_hash,
+      status: st ? { active: !!st.activo, error: typeof st.error === 'string' ? st.error.slice(0, 200) : '', ips: Array.isArray(st.ips) ? st.ips.filter((x) => /^[0-9.]{7,15}$/.test(x)).slice(0, 8) : [], sessions: Number(st.sesiones) || 0 } : null,
+    };
+  }
+
   deleteSensor(machineId, id) { return this.db.prepare('DELETE FROM gpio_sensors WHERE machine_id = ? AND id = ?').run(machineId, String(id)).changes > 0; }
 
   // ---------- agente ----------
@@ -234,12 +286,22 @@ class ControlService {
   }
 
   configFor(machineId) {
+    const m = this.store.getMachine(machineId);
+    const panel = this.panel(machineId);
     return {
       intervalo: this.interval,
+      equipo: m?.name || machineId,
       pines: this.pins(machineId).map((p) => ({
         pin: p.pin, modo: p.mode, pull: p.pull, activoBajo: !!p.active_low, inicial: p.initial, rebote: p.debounce_ms,
+        // presentación para el panel local (no cambian la línea en el agente)
+        nombre: p.name, tipo: p.kind, pulsoMs: p.pulse_ms, confirmar: !!p.confirm, textoOn: p.on_text, textoOff: p.off_text,
+        ...(p.mode === 'contador' ? { factor: p.factor || 1, unidad: p.unit, base: p.count_base || 0 } : {}),
       })),
-      sensores: this.sensors(machineId).map((s) => ({ id: s.id, tipo: s.kind, dir: s.address, bus: s.bus })),
+      sensores: this.sensors(machineId).map((s) => ({ id: s.id, tipo: s.kind, dir: s.address, bus: s.bus, nombre: s.name })),
+      // el PIN viaja solo como hash con sal: el agente nunca lo conoce
+      local: panel?.enabled
+        ? { activo: true, puerto: panel.port, acceso: panel.access, modo: panel.mode, ...(panel.pin_hash ? { sal: panel.pin_salt, hash: panel.pin_hash, iter: panel.pin_iter } : {}) }
+        : { activo: false },
     };
   }
 
@@ -261,6 +323,8 @@ class ControlService {
     if (m.type === 'gpio_estado' && m.gpio && typeof m.gpio === 'object') {
       this.stats.estados++;
       this.#estado(machineId, m.gpio);
+    } else if (m.type === 'gpio_local' && m.gpio && typeof m.gpio === 'object') {
+      this.#local(machineId, m.gpio);
     } else if (m.type === 'gpio_evento' && Number.isInteger(m.pin) && (m.valor === 0 || m.valor === 1)) {
       this.stats.eventos++;
       const p = this.pin(machineId, m.pin);
@@ -275,6 +339,7 @@ class ControlService {
     const clean = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
     const live = {
       at: t, chip: clean(g.chip), pines: clean(g.pines), errores: clean(g.errores), sensores: clean(g.sensores), sensErr: clean(g.sensErr),
+      local: g.local && typeof g.local === 'object' ? g.local : null,
     };
     this.live.set(machineId, live);
     const datos = {};
@@ -306,6 +371,18 @@ class ControlService {
         this.#labels(machineId, sens);
       } catch (e) { this.log.error?.(`control → telemetría: ${e.message}`); }
     }
+  }
+
+  /** Acción hecha en el panel local del equipo: queda en la actividad (con la hora real si llegó tarde). */
+  #local(machineId, a) {
+    const p = Number.isInteger(a.pin) ? this.pin(machineId, a.pin) : null;
+    if (!p || (a.accion !== 'set' && a.accion !== 'pulso')) return;
+    this.stats.locales = (this.stats.locales || 0) + 1;
+    const ip = /^[0-9a-f.:]{2,45}$/i.test(String(a.ip || '')) ? a.ip : '?';
+    const ts = Number.isInteger(a.ts) ? a.ts : now();
+    const late = now() - ts > 60 ? ` · hecho ${new Date(ts * 1000).toLocaleString('es-CO', { timeZone: process.env.TZ_ALERTS || 'America/Bogota', dateStyle: 'short', timeStyle: 'short' })} sin conexión` : '';
+    const what = a.accion === 'pulso' ? 'pulso' : a.valor ? p.on_text || 'encendido' : p.off_text || 'apagado';
+    this.store.event(machineId, 'gpio_local', `${p.name} (GPIO ${p.pin}) → ${what} · panel local ${ip}${late}`, 0);
   }
 
   /** Pulsos por hora a partir de las últimas lecturas del contador (ventana de ~5 min). */
@@ -466,6 +543,7 @@ class ControlService {
       pins: this.pins(m.id).map((p) => this.pinView(m.id, p, live)),
       sensors: this.sensors(m.id).map((s) => this.sensorView(m.id, s, live)),
     };
+    if (!client) out.local = this.panelView(m.id, live);
     if (client) {
       out.pins = out.pins.map(({ pull, activeLow, initial, debounceMs, ...rest }) => rest);
       out.sensors = out.sensors.map(({ address, bus, ...rest }) => rest);
@@ -475,4 +553,4 @@ class ControlService {
   }
 }
 
-module.exports = { ControlService, normalizePin, normalizeSensor, SENSORS, MODES, PULLS, ALERTS, OUT_KINDS, IN_KINDS, PIN_MIN, PIN_MAX, HttpErr };
+module.exports = { ControlService, normalizePin, normalizeSensor, normalizeLocal, SENSORS, MODES, PULLS, ALERTS, OUT_KINDS, IN_KINDS, PIN_MIN, PIN_MAX, HttpErr };

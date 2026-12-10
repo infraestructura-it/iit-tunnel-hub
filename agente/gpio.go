@@ -35,19 +35,32 @@ type pinCfg struct {
 	ActivoBajo bool   `json:"activoBajo"`
 	Inicial    int    `json:"inicial"` // salidas: valor al arrancar el equipo
 	Rebote     int    `json:"rebote"`  // ms (entradas y contadores)
+	// Presentación (v1.4, para el panel local): no cambian la línea
+	Nombre    string  `json:"nombre,omitempty"`
+	Tipo      string  `json:"tipo,omitempty"` // interruptor | pulsador · contacto | puerta | …
+	PulsoMs   int     `json:"pulsoMs,omitempty"`
+	Confirmar bool    `json:"confirmar,omitempty"`
+	TextoOn   string  `json:"textoOn,omitempty"`
+	TextoOff  string  `json:"textoOff,omitempty"`
+	Factor    float64 `json:"factor,omitempty"`
+	Unidad    string  `json:"unidad,omitempty"`
+	Base      uint64  `json:"base,omitempty"` // contadores: "puesto en cero" desde el hub
 }
 
 type sensorCfg struct {
-	ID   string `json:"id"`
-	Tipo string `json:"tipo"` // ds18b20 | sht3x | bme280 | bh1750
-	Dir  string `json:"dir"`  // id 1-Wire (28-…) o dirección I2C (0x44)
-	Bus  int    `json:"bus"`  // bus I2C (1 en la Raspberry)
+	ID     string `json:"id"`
+	Tipo   string `json:"tipo"` // ds18b20 | sht3x | bme280 | bh1750
+	Dir    string `json:"dir"`  // id 1-Wire (28-…) o dirección I2C (0x44)
+	Bus    int    `json:"bus"`  // bus I2C (1 en la Raspberry)
+	Nombre string `json:"nombre,omitempty"`
 }
 
 type gpioConfig struct {
 	Pines     []pinCfg    `json:"pines"`
 	Sensores  []sensorCfg `json:"sensores"`
-	Intervalo int         `json:"intervalo"` // segundos entre informes de estado
+	Intervalo int         `json:"intervalo"`        // segundos entre informes de estado
+	Equipo    string      `json:"equipo,omitempty"` // nombre del equipo en el hub (panel local)
+	Local     *localCfg   `json:"local,omitempty"`  // panel local (v1.4): lo enciende y ajusta el hub
 }
 
 // misma configuración eléctrica: si solo cambió el estado inicial, la línea abierta se conserva
@@ -114,6 +127,8 @@ type gpioCtl struct {
 	bootID     string
 	sucio      bool
 	reconfig   chan struct{}
+	panel      *panelLocal
+	pendientes []json.RawMessage // acciones del panel local aún no informadas al hub
 }
 
 type lineaAbierta struct {
@@ -126,6 +141,7 @@ type cacheGPIO struct {
 	Config     gpioConfig        `json:"config"`
 	Valores    map[string]int    `json:"valores"`
 	Contadores map[string]uint64 `json:"contadores"`
+	Pendientes []json.RawMessage `json:"pendientes,omitempty"`
 }
 
 var gpioGlobal *gpioCtl
@@ -169,7 +185,9 @@ func iniciarGPIO(dir string) *gpioCtl {
 					g.contadores[p] = v
 				}
 			}
+			g.pendientes = c.Pendientes
 			g.aplicar(c.Config, restaurar)
+			g.ajustarPanel(c.Config.Local)
 			log.Printf("GPIO: configuración local aplicada (%d pines, %d sensores)", len(c.Config.Pines), len(c.Config.Sensores))
 		}
 	}
@@ -189,10 +207,48 @@ func leerBootID() string {
 func (g *gpioCtl) conectar(send func(msg)) {
 	g.mu.Lock()
 	g.send = send
+	pend := g.pendientes
+	g.pendientes = nil
+	if len(pend) > 0 {
+		g.sucio = true
+	}
 	g.mu.Unlock()
 	if send != nil {
+		// acciones hechas en el panel local sin conexión: se informan al volver
+		for _, p := range pend {
+			send(msg{Type: "gpio_local", Gpio: p})
+		}
 		g.informar()
 	}
+}
+
+// registrarLocal: una acción del panel local va al hub (o queda en cola si no hay conexión; máx. 200)
+func (g *gpioCtl) registrarLocal(a any) {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return
+	}
+	g.mu.Lock()
+	s := g.send
+	if s == nil {
+		g.pendientes = append(g.pendientes, raw)
+		if len(g.pendientes) > 200 {
+			g.pendientes = g.pendientes[len(g.pendientes)-200:]
+		}
+		g.sucio = true
+	}
+	g.mu.Unlock()
+	if s != nil {
+		s(msg{Type: "gpio_local", Gpio: raw})
+	} else {
+		g.guardar()
+	}
+}
+
+func (g *gpioCtl) conectado() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.send != nil
 }
 
 func (g *gpioCtl) enviar(m msg) {
@@ -207,6 +263,7 @@ func (g *gpioCtl) enviar(m msg) {
 // aplicarDelHub: configuración nueva desde el panel; las salidas que ya estaban igual no se tocan
 func (g *gpioCtl) aplicarDelHub(c gpioConfig) {
 	g.aplicar(c, nil)
+	g.ajustarPanel(c.Local)
 	g.guardar()
 	g.informar()
 	select {
@@ -396,6 +453,7 @@ type gpioEstado struct {
 	Errores  map[string]string             `json:"errores,omitempty"`
 	Sensores map[string]map[string]float64 `json:"sensores"`
 	SensErr  map[string]string             `json:"sensErr,omitempty"`
+	Local    *estadoPanel                  `json:"local,omitempty"`
 }
 
 func (g *gpioCtl) estado() gpioEstado {
@@ -417,6 +475,10 @@ func (g *gpioCtl) estado() gpioEstado {
 	}
 	for id, m := range g.sensErr {
 		e.SensErr[id] = m
+	}
+	if g.panel != nil {
+		ep := g.panel.estado()
+		e.Local = &ep
 	}
 	return e
 }
@@ -469,7 +531,7 @@ func (g *gpioCtl) guardar() {
 		g.mu.Unlock()
 		return
 	}
-	c := cacheGPIO{Boot: g.bootID, Config: g.cfg, Valores: map[string]int{}, Contadores: map[string]uint64{}}
+	c := cacheGPIO{Boot: g.bootID, Config: g.cfg, Valores: map[string]int{}, Contadores: map[string]uint64{}, Pendientes: g.pendientes}
 	for pin, la := range g.lineas {
 		if la.cfg.Modo == "salida" {
 			c.Valores[strconv.Itoa(pin)] = g.valores[pin]

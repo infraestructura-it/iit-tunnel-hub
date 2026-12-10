@@ -59,6 +59,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `agente/telemetria.go`, `telemetria_windows.go`, `telemetria_linux.go`, `telemetria_otros.go` | Telemetría del agente (v1.2): CPU, memoria, disco y uptime; bucle con el intervalo que pide el hub |
 | `api/src/control.js` | Control de GPIO (v2.4): `ControlService` (tablas `gpio_pins`/`gpio_sensors` creadas por el servicio), validación (`normalizePin`, `normalizeSensor`), config al agente, estado en vivo, alertas de entradas, lecturas → Telemetría |
 | `api/public/control.html`, `control.js`, `control.css` | Ventana Control: salidas (interruptor/pulsador), entradas, contadores, sensores, cabezal de 40 pines, escaneo, instalar con código |
+| `agente/local.go`, `agente/local/` (index.html, local.js, local.css, con `go:embed`) | Panel local del agente (v1.4): servidor HTTP gobernado por el hub, PIN PBKDF2, sesiones, cola de acciones sin conexión |
 | `agente/gpio.go`, `gpio_linux.go`, `gpio_otros.go`, `gpio_sim.go`, `sensores.go` | Control de GPIO del agente (v1.3): ioctl v2 de `/dev/gpiochip*`, I2C, 1-Wire, contadores, caché local `gpio-estado.json`, simulador `IIT_AGENTE_GPIO_TEST` |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
@@ -100,7 +101,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (339 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (347 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -231,6 +232,15 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Alertas de entradas (`alert`: no | cambio | en_1 | en_0) solo en transiciones (la primera lectura no avisa): `gpio_alerta` / `gpio_ok` por `monitor.notify` y evento `gpio_entrada`.
 - Permisos: configurar pines/sensores, escanear y poner contadores en cero = staff + `mustMachine` write. **Accionar** (`…/set`, `…/pulse`) = cualquier rol que vea la máquina (también cliente), evento `gpio_salida` con el actor. La vista del cliente no lleva chip, direcciones ni datos eléctricos.
 - Instalación: `enrollments.control` ⇒ el instalador Linux deja el agente aunque no haya VNC; también si la máquina ya tiene pines o sensores (`hasControl`). El servicio systemd del agente corre como root (acceso a `/dev/gpiochip*` e `/dev/i2c-*`).
+
+## Panel local del agente (v2.5): reglas (no romper)
+
+- El agente **iit-agente ≥ 1.4** sirve en la Raspberry la vista de Control (`agente/local/`, embebida con `go:embed`) para una pantalla de tablero o la LAN, **aunque no haya internet**. Todo lo decide el hub: bloque `local` de `gpio_config` = `{activo, puerto 1024–65535, acceso: equipo (127.0.0.1) | red (0.0.0.0), modo: control | lectura, sal, hash, iter}`. Apagado ⇒ `{activo:false}` y el agente cierra el puerto.
+- PIN de 4–12 dígitos: el hub guarda **solo** PBKDF2-SHA256 (sal de 16 bytes, 60 000 iteraciones, 32 bytes) en `gpio_panels` y manda sal+hash al agente; el PIN nunca viaja ni se devuelve en la API (`panelView` solo da `pinSet`). `pin: ''`/ausente conserva, `null` lo quita. **Acceso `red` exige PIN** (400 en el hub y el agente se niega a abrir el puerto sin hash). Sin PIN solo con acceso `equipo` (kiosco).
+- Agente: sesión con cookie `iit_local` (HttpOnly, SameSite=Strict, 12 h, en memoria solo el SHA-256; máx. 50), 5 PIN errados por IP o 30 en total en 15 min ⇒ 429, cambiar el PIN cierra las sesiones. Todo POST exige `X-Requested-With: iit-local` y, si llega `Origin`, que sea el mismo host. Cabeceras CSP (`default-src 'self'`, `frame-ancestors 'none'`), nosniff, sin rutas fuera de `/`, `/local.js`, `/local.css`, `/api/*`; cuerpo ≤ 4 KB; timeouts del servidor.
+- El panel local solo **acciona salidas** (set/pulso) en modo `control`; no configura pines ni sensores. Los nombres, textos, tipos, `pulsoMs`, `confirmar`, factor/unidad/`base` de contadores y el nombre del equipo llegan en `gpio_config` (campos de presentación: no reabren la línea).
+- Cada acción local ⇒ `gpio_local {pin, accion, valor, ip, ts}` al hub (evento `gpio_local`, con la hora real si llegó tarde). Sin conexión se encola (máx. 200, también en `gpio-estado.json`) y se envía al reconectar. El estado del panel (`activo`, `error`, `ips` en acceso red, `sesiones`) va en `gpio_estado.local`.
+- Configurar el panel = staff + `mustMachine` write (`PUT /api/control/:id/local`, evento `panel_local`). Renombrar sensores y poner contadores en cero también re-envían `gpio_config`.
 
 ## Usuarios y permisos: reglas (no romper)
 

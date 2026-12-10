@@ -1,4 +1,4 @@
-// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2) y control de GPIO (v1.3).
+// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2), control de GPIO (v1.3) y panel local (v1.4).
 //
 // Corre en el equipo del cliente junto a frpc. Mantiene un WebSocket con el hub (autenticado con el
 // token de la máquina) y, cuando un técnico abre "Pantalla" en el panel, recibe la oferta WebRTC del
@@ -34,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.3.0"
+const version = "1.4.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
