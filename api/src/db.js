@@ -58,6 +58,16 @@ ${SERVICES_TABLE('services')}
     );
     CREATE INDEX IF NOT EXISTS events_machine_ts ON events (machine_id, ts DESC);
 
+    -- Grupos (v2.0): nivel por encima de los clientes para organizar el panel (Grupo → Cliente → Equipos).
+    -- Solo organizan la vista: la visibilidad y los permisos siguen siendo por cliente.
+    CREATE TABLE IF NOT EXISTS groups (
+      id          TEXT PRIMARY KEY,
+      name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      color       TEXT NOT NULL DEFAULT '',
+      position    INTEGER NOT NULL DEFAULT 0,
+      created_at  INTEGER NOT NULL
+    );
+
     -- Clientes de IIT: agrupan máquinas y definen qué ve cada técnico y cada usuario de cliente
     CREATE TABLE IF NOT EXISTS clients (
       id          TEXT PRIMARY KEY,
@@ -335,6 +345,10 @@ function migrate(db) {
   add('ai_scope', "TEXT NOT NULL DEFAULT '{}'");        // alcance de la IA (JSON, ver ai-scope.js)
   add('client_id', 'TEXT REFERENCES clients(id) ON DELETE SET NULL'); // cliente al que pertenece (client = su nombre)
 
+  // Grupo del cliente (v2.0). Sin grupo = NULL
+  const clCols = new Set(db.prepare('PRAGMA table_info(clients)').all().map((c) => c.name));
+  if (!clCols.has('group_id')) db.exec('ALTER TABLE clients ADD COLUMN group_id TEXT REFERENCES groups(id) ON DELETE SET NULL');
+
   const evCols = new Set(db.prepare('PRAGMA table_info(events)').all().map((c) => c.name));
   if (!evCols.has('actor')) db.exec('ALTER TABLE events ADD COLUMN actor TEXT'); // usuario que hizo el cambio
 
@@ -373,6 +387,8 @@ function migrate(db) {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+
+const groupKey = (name) => String(name).trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 function clientSlug(name) {
   const s = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -742,6 +758,47 @@ class Store {
     return this.getClient(id);
   }
   deleteClient(id) { return this.db.prepare('DELETE FROM clients WHERE id = ?').run(id).changes > 0; }
+  setClientGroup(id, groupId) {
+    this.db.prepare('UPDATE clients SET group_id = ? WHERE id = ?').run(groupId || null, id);
+    return this.getClient(id);
+  }
+
+  // ---------- grupos (nivel por encima de los clientes) ----------
+  listGroups() {
+    return this.db.prepare(`SELECT g.*,
+        (SELECT COUNT(*) FROM clients c WHERE c.group_id = g.id) AS clients,
+        (SELECT COUNT(*) FROM machines m JOIN clients c ON c.id = m.client_id WHERE c.group_id = g.id) AS machines
+      FROM groups g ORDER BY g.position, g.name`).all();
+  }
+  getGroup(id) { return this.db.prepare('SELECT * FROM groups WHERE id = ?').get(String(id)) || null; }
+  /** Busca por nombre sin distinguir mayúsculas ni acentos (COLLATE NOCASE de SQLite solo cubre ASCII). */
+  groupByName(name) {
+    const key = groupKey(name);
+    return this.db.prepare('SELECT * FROM groups').all().find((g) => groupKey(g.name) === key) || null;
+  }
+  createGroup({ name, color = '' }) {
+    const base = clientSlug(name).replace(/^cliente$/, 'grupo');
+    let id = base;
+    for (let i = 2; this.getGroup(id); i++) id = `${base.slice(0, 28)}-${i}`;
+    const pos = this.db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM groups').get().p;
+    this.db.prepare('INSERT INTO groups (id, name, color, position, created_at) VALUES (?, ?, ?, ?, ?)').run(id, String(name).trim(), color, pos, now());
+    return this.getGroup(id);
+  }
+  updateGroup(id, fields) {
+    const sets = []; const values = [];
+    for (const k of ['name', 'color', 'position']) if (fields[k] !== undefined) { sets.push(`${k} = ?`); values.push(fields[k]); }
+    if (sets.length) this.db.prepare(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`).run(...values, String(id));
+    return this.getGroup(id);
+  }
+  /** Borra el grupo; sus clientes quedan sin grupo (no se borra ningún cliente ni máquina). */
+  deleteGroup(id) {
+    let ok = false;
+    this.transaction(() => {
+      this.db.prepare('UPDATE clients SET group_id = NULL WHERE group_id = ?').run(String(id));
+      ok = this.db.prepare('DELETE FROM groups WHERE id = ?').run(String(id)).changes > 0;
+    });
+    return ok;
+  }
 
   // ---------- usuarios ----------
   countUsers() { return this.db.prepare('SELECT COUNT(*) AS n FROM users').get().n; }

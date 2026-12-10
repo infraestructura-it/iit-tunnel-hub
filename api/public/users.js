@@ -127,7 +127,9 @@ $('#user-btn').addEventListener('click', () => openAccount(false));
 
 // ---------- usuarios y clientes (administrador) ----------
 
-const um = { users: [], clients: [], editing: null };
+const um = { users: [], clients: [], groups: [], editing: null, newColor: '#22d3ee' };
+// Colores para los grupos (mismos tonos del panel)
+const GROUP_COLORS = [['#22d3ee', 'Cian'], ['#34f5a4', 'Verde'], ['#a78bfa', 'Morado'], ['#fbbf24', 'Ámbar'], ['#fb7185', 'Rojo'], ['#60a5fa', 'Azul'], ['#f472b6', 'Rosa'], ['#94a3b8', 'Gris']];
 
 async function openUsers() {
   $('#users-modal').classList.remove('hidden');
@@ -143,7 +145,7 @@ function showUsersTab(tab) {
 
 async function loadUsers() {
   try {
-    [um.users, um.clients] = await Promise.all([api('GET', '/users'), api('GET', '/clients')]);
+    [um.users, um.clients, um.groups] = await Promise.all([api('GET', '/users'), api('GET', '/clients'), api('GET', '/groups')]);
   } catch (err) { toast(err.message, true); return; }
   const clientName = (id) => um.clients.find((c) => c.id === id)?.name || id;
   $('#users-list').innerHTML = `<table class="users-table">
@@ -156,16 +158,106 @@ async function loadUsers() {
       <td class="hide-sm">${u.lastLoginAt ? ago(u.lastLoginAt) : 'nunca'}</td>
       <td><button class="btn small" data-edit-user="${u.id}">Editar</button></td>
     </tr>`).join('')}</tbody></table>`;
+  const groupOptions = (sel) => `<option value="">Sin grupo</option>` + um.groups.map((g) => `<option value="${esc(g.id)}" ${sel === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+  $('#client-new-group').innerHTML = groupOptions('');
   $('#clients-list').innerHTML = um.clients.length ? `<table>
-    <thead><tr><th>Cliente</th><th>Máquinas</th><th></th></tr></thead>
+    <thead><tr><th>Cliente</th><th>Grupo</th><th>Máquinas</th><th></th></tr></thead>
     <tbody>${um.clients.map((c) => `<tr>
       <td><b>${esc(c.name)}</b><br><span style="color:var(--dim);font-family:var(--code);font-size:11px">${esc(c.id)}</span></td>
+      <td><select class="small-select" data-client-group="${esc(c.id)}" aria-label="Grupo de ${esc(c.name)}">${groupOptions(c.group_id || '')}</select></td>
       <td>${c.machines}</td>
       <td style="white-space:nowrap"><button class="btn small" data-rename-client="${esc(c.id)}">Renombrar</button>
         <button class="btn icon small danger" data-del-client="${esc(c.id)}" title="Eliminar">✕</button></td>
     </tr>`).join('')}</tbody></table>` : '<div style="color:var(--dim)">Aún no hay clientes. Se crean al registrar máquinas con cliente o aquí.</div>';
+  renderGroupsAdmin();
   fillClientPickers();
 }
+
+function swatches(current, attr) {
+  return GROUP_COLORS.map(([c, n]) => `<button type="button" class="swatch ${c === current ? 'active' : ''}" ${attr}="${c}" style="--g:${c}" title="${n}" aria-label="${n}" role="radio" aria-checked="${c === current}"></button>`).join('');
+}
+
+function renderGroupsAdmin() {
+  $('#group-swatches').innerHTML = swatches(um.newColor, 'data-new-color');
+  $('#groups-list').innerHTML = um.groups.length ? `<table>
+    <thead><tr><th>Grupo</th><th>Clientes</th><th>Máquinas</th><th class="hide-sm">Color</th><th></th></tr></thead>
+    <tbody>${um.groups.map((g, i) => `<tr>
+      <td><span class="gdot" style="--g:${esc(g.color || 'var(--dim)')};display:inline-block;margin-right:8px"></span><b>${esc(g.name)}</b></td>
+      <td>${g.clients}</td>
+      <td>${g.machines}</td>
+      <td class="hide-sm"><div class="swatches mini">${swatches(g.color, `data-group-color="${esc(g.id)}" data-color`)}</div></td>
+      <td style="white-space:nowrap">
+        <button class="btn icon small" data-move-group="${esc(g.id)}" data-dir="-1" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button>
+        <button class="btn icon small" data-move-group="${esc(g.id)}" data-dir="1" title="Bajar" ${i === um.groups.length - 1 ? 'disabled' : ''}>▼</button>
+        <button class="btn small" data-rename-group="${esc(g.id)}">Renombrar</button>
+        <button class="btn icon small danger" data-del-group="${esc(g.id)}" title="Eliminar">✕</button></td>
+    </tr>`).join('')}</tbody></table>` : '<div style="color:var(--dim)">Aún no hay grupos. Cree el primero y asígnelo a sus clientes en la pestaña Clientes.</div>';
+}
+
+async function afterGroupChange(msg) {
+  await loadUsers();
+  refresh();
+  if (msg) toast(msg);
+}
+
+$('#users-modal').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-client-group]');
+  if (!sel) return;
+  $('#client-error').textContent = '';
+  try {
+    await api('PATCH', `/clients/${encodeURIComponent(sel.dataset.clientGroup)}`, { groupId: sel.value || null });
+    await afterGroupChange('Grupo del cliente actualizado');
+  } catch (err) { $('#client-error').textContent = err.message; }
+});
+
+$('#users-modal').addEventListener('click', async (e) => {
+  const t = e.target;
+  const nc = t.closest('[data-new-color]');
+  if (nc) { um.newColor = nc.dataset.newColor; renderGroupsAdmin(); return; }
+  const gc = t.closest('[data-group-color]');
+  const mv = t.closest('[data-move-group]');
+  const rn = t.closest('[data-rename-group]');
+  const dg = t.closest('[data-del-group]');
+  if (!gc && !mv && !rn && !dg) return;
+  $('#group-error').textContent = '';
+  try {
+    if (gc) {
+      await api('PATCH', `/groups/${encodeURIComponent(gc.dataset.groupColor)}`, { color: gc.dataset.color });
+      await afterGroupChange();
+    }
+    if (mv) {
+      const i = um.groups.findIndex((g) => g.id === mv.dataset.moveGroup);
+      const j = i + Number(mv.dataset.dir);
+      if (i < 0 || j < 0 || j >= um.groups.length) return;
+      const order = [...um.groups]; [order[i], order[j]] = [order[j], order[i]];
+      for (let k = 0; k < order.length; k++) if (order[k].position !== k + 1) await api('PATCH', `/groups/${encodeURIComponent(order[k].id)}`, { position: k + 1 });
+      await afterGroupChange();
+    }
+    if (rn) {
+      const g = um.groups.find((x) => x.id === rn.dataset.renameGroup);
+      const name = prompt('Nuevo nombre del grupo', g.name);
+      if (!name || name.trim() === g.name) return;
+      await api('PATCH', `/groups/${encodeURIComponent(g.id)}`, { name: name.trim() });
+      await afterGroupChange('Grupo renombrado');
+    }
+    if (dg) {
+      const g = um.groups.find((x) => x.id === dg.dataset.delGroup);
+      if (!confirm(`¿Eliminar el grupo "${g.name}"? Sus ${g.clients} cliente(s) quedan sin grupo; no se borra ningún cliente ni equipo.`)) return;
+      await api('DELETE', `/groups/${encodeURIComponent(g.id)}`);
+      await afterGroupChange('Grupo eliminado');
+    }
+  } catch (err) { $('#group-error').textContent = err.message; }
+});
+
+$('#group-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#group-error').textContent = '';
+  try {
+    await api('POST', '/groups', { name: e.target.elements.name.value.trim(), color: um.newColor });
+    e.target.reset();
+    await afterGroupChange('Grupo creado');
+  } catch (err) { $('#group-error').textContent = err.message; }
+});
 
 function fillClientPickers(selected = []) {
   $('#user-clients').innerHTML = um.clients.length
@@ -292,7 +384,7 @@ $('#client-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('#client-error').textContent = '';
   try {
-    await api('POST', '/clients', { name: e.target.elements.name.value.trim() });
+    await api('POST', '/clients', { name: e.target.elements.name.value.trim(), groupId: e.target.elements.groupId.value || null });
     e.target.reset();
     await loadUsers();
     state.me = await api('GET', '/auth/me'); applyRole();

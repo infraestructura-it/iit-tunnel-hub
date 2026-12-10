@@ -27,7 +27,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 ## Stack y convenciones
 
 - **Node.js ≥ 22.13 sin `npm install`.** SQLite con el módulo nativo `node:sqlite` (`DatabaseSync`). Única excepción: `ssh2` y sus dependencias **vendorizadas** en `api/deps/` (ver `api/deps/LEEME.md`), para la terminal SSH del navegador. No agregar paquetes sin necesidad clara.
-- **Frontend vanilla** HTML/CSS/JS en `api/public/` (sin frameworks, sin build). El panel usa barra de navegación lateral (se pliega con ☰ bajo 900 px) y la lista de equipos es una tabla (`machineRow` en `app.js`; se apila cuando no cabe). Estética oscura IIT: fondo `#080b10`, cian/verde/morado, fuentes Syne / Space Mono / DM Mono.
+- **Frontend vanilla** HTML/CSS/JS en `api/public/` (sin frameworks, sin build). El panel usa barra de navegación lateral (se pliega con ☰ bajo 900 px) y la lista de equipos es una tabla agrupada por Grupo › Cliente (`buildSections` y `machineRow` en `app.js`; se apila cuando no cabe). Estética oscura IIT: fondo `#080b10`, cian/verde/morado, fuentes Syne / Space Mono / DM Mono.
 - Todo el texto de UI, errores de API, eventos y comentarios en **español**.
 - frp **v0.71.0**, configuración en **TOML** (el formato INI está obsoleto). Fijar la versión en `frp.ps1`, `frps/Dockerfile`, `deploy/*.sh` y `test/e2e.sh` a la vez.
 
@@ -38,7 +38,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/src/server.js` | Rutas REST, servidor del plugin, estáticos, arranque |
 | `api/src/auth.js` | Contraseñas (scrypt), TOTP (RFC 6238), sesiones/cookies y la clase `Access` (rol + clientes visibles) |
 | `api/src/context.js` | `AsyncLocalStorage` con el actor de la petición: `store.event()` lo guarda en `events.actor` |
-| `api/public/users.js` | Panel: mi cuenta (contraseña, 2FA con QR) y administración de usuarios y clientes |
+| `api/public/users.js` | Panel: mi cuenta (contraseña, 2FA con QR) y administración de usuarios, clientes y grupos |
 | `api/public/vendor/qrcode.js` | qrcode-generator 1.4.4 (MIT), servido localmente para el QR del 2FA |
 | `api/src/backup.js` | Respaldos: `VACUUM INTO`, sin sesiones, `quick_check`, cifrado AES-256-GCM opcional, programación diaria por zona horaria, retención |
 | `api/src/respaldo.js` | CLI: `verificar`, `descifrar`, `restaurar --hub-detenido` |
@@ -53,7 +53,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `test/snmp/*.snmprec` | Equipos simulados para snmpsim (comunidad = nombre del archivo) |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
-| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `clients`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`), migraciones y consultas |
+| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`), migraciones y consultas |
 | `api/src/alerts.js` | Monitor de estado (cada `ALERT_CHECK_SECONDS`) y envío de alertas por Telegram y webhooks; configuración en la tabla `settings` |
 | `api/src/ai.js` | Agente Claude: herramientas, bucle tool_use, conversaciones, aprobaciones, diagnóstico de alertas, uso |
 | `api/src/ai-scope.js` | Alcance de IA por máquina: validación, vistas sin secretos, ejecución HTTP por frps y SSH con clave del hub |
@@ -91,7 +91,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (306 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (322 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -182,6 +182,16 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - `/api/health` es público y no debe exponer datos: solo `ok`, `status`, `version` y `checks` booleanos. `/api/status` es solo admin.
 - Contadores `stats` (plugin y API) viven en memoria desde el arranque.
 - En pruebas, no usar `pkill -f`/`pgrep -f` con un patrón que aparezca en el propio comando: se mata la shell. Detener por puerto (`lsof -t -iTCP:<puerto>`) o `pidof`.
+
+## Grupos (v2.0): reglas (no romper)
+
+- Jerarquía del panel: **Grupo → Cliente → Equipos**. Tabla `groups` (`id` slug, `name` único, `color` `#RRGGBB` o vacío, `position`) y columna `clients.group_id` (migración con `ALTER TABLE`; NULL = sin grupo).
+- Los grupos **solo organizan la vista**: no entran en `Access` ni en `canSee`. La visibilidad sigue siendo por cliente. `GET /api/groups` es `any`: admin ve todos con conteos; técnico/cliente solo los grupos de sus clientes visibles y sin conteos globales. Crear/editar/borrar grupos y mover clientes de grupo es solo `admin`.
+- Nombre único **sin distinguir mayúsculas ni acentos** (`groupByName` normaliza en JS: `COLLATE NOCASE` de SQLite solo cubre ASCII).
+- Borrar un grupo pone `group_id = NULL` en sus clientes (en transacción) y no borra clientes ni máquinas.
+- Panel: `buildSections()` agrupa por grupo (orden `position`, nombre; "Sin grupo" al final) y por cliente ("Sin cliente" al final). Cada grupo es un `<tbody class="group-body">` con fila de grupo (plegable) y filas de cliente. Plegados y filtro de grupo se guardan en `localStorage` (`iit-hub-vista`, con try/catch). Con búsqueda activa no se pliega nada. Sin grupos creados, la barra de grupos se oculta y solo hay subtítulos por cliente.
+- Eventos: `grupo_creado`, `grupo_renombrado`, `grupo_eliminado`, `cliente_grupo`.
+- Versión del hub: `VERSION` en `server.js` (2.0.0), también en `/api/summary` y `/api/health`; el panel la muestra en la barra lateral.
 
 ## Usuarios y permisos: reglas (no romper)
 

@@ -244,7 +244,7 @@ No avisan las máquinas que nunca se han conectado, las deshabilitadas ni las qu
 
 **Guardar y enviar prueba** muestra el resultado de cada canal. Los envíos fallidos quedan en la actividad como "Alerta no enviada".
 
-## Usuarios, roles y clientes
+## Usuarios, roles, clientes y grupos
 
 | Rol | Ve | Puede |
 |---|---|---|
@@ -253,6 +253,7 @@ No avisan las máquinas que nunca se han conectado, las deshabilitadas ni las qu
 | **Cliente** | Solo las máquinas de **su cliente** | Consultar: estado, servicios con su enlace e historial. Sin tokens, instaladores, accesos privados ni IA |
 
 - **Clientes**: el campo "cliente" de cada máquina es un cliente real (👥 Usuarios → Clientes). Al actualizar, las máquinas existentes se enlazan solas por el nombre. Al registrar una máquina con un cliente nuevo, el administrador lo crea al vuelo; un técnico solo puede elegir los suyos.
+- **Grupos (v2.0)**: un nivel por encima de los clientes para organizar el panel (**Grupo → Cliente → Equipos**), por ejemplo *CDA*, *Hoteles* u *Oficina IIT*. Se crean en 👥 Usuarios → **Grupos** (nombre, color y orden) y cada cliente se asigna a un grupo en la pestaña **Clientes**. La lista de equipos se muestra por secciones plegables de grupo, con subtítulo por cliente y cuántos equipos están en línea; la barra de grupos de arriba filtra con un clic. Los grupos **solo organizan la vista**: los permisos siguen siendo por cliente (un técnico ve los grupos de sus clientes y nada más). Borrar un grupo deja a sus clientes sin grupo, sin borrar clientes ni equipos.
 - Una máquina de otro cliente **no existe** para un técnico o un cliente (404). Las máquinas sin cliente solo las ve el administrador.
 - **Ingreso**: usuario y contraseña (mín. 10 caracteres, guardada con scrypt), sesión con cookie `HttpOnly` y `SameSite=Strict` de 12 h. Contraseña temporal y cambio obligatorio en el primer ingreso.
 - **Verificación en dos pasos** (Mi cuenta): Google Authenticator, Microsoft Authenticator, Authy… El QR se genera en el propio hub. Si alguien pierde el teléfono, el administrador usa **Quitar 2FA**.
@@ -437,7 +438,9 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | GET / POST | `/api/users` | Usuarios (admin). POST `{username, name, role, clients[] \| client, password?}`; sin `password` devuelve `tempPassword` |
 | PATCH / DELETE | `/api/users/:id` | `name`, `role`, `clients`, `client`, `enabled`, `resetPassword`, `resetTotp` (admin) |
 | GET / POST | `/api/clients` | Clientes visibles · crear (admin) |
-| PATCH / DELETE | `/api/clients/:id` | Renombrar (actualiza sus máquinas) · eliminar si no tiene máquinas (admin) |
+| PATCH / DELETE | `/api/clients/:id` | `{name?, groupId?}`: renombrar (actualiza sus máquinas) y/o mover de grupo (`null` = sin grupo) · eliminar si no tiene máquinas (admin). POST también acepta `groupId` |
+| GET / POST | `/api/groups` | Grupos (admin: todos con conteo de clientes y máquinas; técnico y cliente: los de sus clientes) · crear `{name, color?, position?}` (admin) |
+| PATCH / DELETE | `/api/groups/:id` | `{name?, color?, position?}` (color `#RRGGBB`) · eliminar: sus clientes quedan sin grupo (admin) |
 | GET | `/api/health` | Salud para monitores (público): 200 o 503 |
 | GET | `/api/status` | Estado completo del hub y advertencias (admin) |
 | GET | `/api/backups` | Respaldos, configuración, último resultado y próximo (admin) |
@@ -523,7 +526,7 @@ node --test test/unidad/*.test.js   # unitarias (rápidas, sin red)
 ./test/e2e.sh                       # punta a punta (también corre las unitarias)
 ```
 
-Levanta frps, el hub y frpc reales en localhost y verifica 306 casos: registro, tráfico http/tcp/https por SNI, certificado presentado por la máquina, rechazo de tokens falsos y de servicios no registrados, deshabilitar y eliminar, rotación de token, generación de instaladores, la instalación con código (arranque real, canje único, revocación, token anterior anulado, límite por IP), las sesiones remotas en el navegador (VNC y SSH reales por el túnel privado, RDP con guacd simulado, pantalla por WebRTC directo con el agente real, ticket de un uso, origen, permisos, huella) y alertas (caída, recuperación, cortes breves, servidor caído) y la IA con simuladores de la API de Claude y de Telegram: consultas HTTP y comandos SSH reales por el túnel, aprobaciones, rechazos, límites del alcance, secretos que nunca llegan a la IA y el bot; y los servicios privados: visitante autorizado entra, otra máquina con la clave no, frps no abre puertos, revocar y rotar cortan el acceso, y la migración de bases anteriores; una máquina conectada por WebSocket (como detrás de Cloudflare Tunnel) entra, publica y es expulsada al eliminarla; y los usuarios: primer administrador, técnico limitado a sus clientes (también en la IA), cliente de solo lectura, cambio obligatorio de contraseña, 2FA con código de un solo uso, bloqueo por intentos, CSRF, cierre de sesión y auditoría; respaldos (al arrancar, manual, sin sesiones, descarga, retención, fallo con alerta, CLI de verificación y restauración, cifrado) y la página de estado (incluido el aviso de guacd caído con servicios RDP); y SNMP con agentes reales (Net-SNMP v2c y v3 SHA-256/AES y MD5/DES) y simulados (UPS, APC, impresora, switch) por el túnel: detección, alertas y normalización, interfaz vigilada, otra máquina con la clave rechazada, usuario interno del hub protegido, cambio de IP y permisos.
+Levanta frps, el hub y frpc reales en localhost y verifica 322 casos: registro, tráfico http/tcp/https por SNI, certificado presentado por la máquina, rechazo de tokens falsos y de servicios no registrados, deshabilitar y eliminar, rotación de token, generación de instaladores, la instalación con código (arranque real, canje único, revocación, token anterior anulado, límite por IP), las sesiones remotas en el navegador (VNC y SSH reales por el túnel privado, RDP con guacd simulado, pantalla por WebRTC directo con el agente real, ticket de un uso, origen, permisos, huella) y alertas (caída, recuperación, cortes breves, servidor caído) y la IA con simuladores de la API de Claude y de Telegram: consultas HTTP y comandos SSH reales por el túnel, aprobaciones, rechazos, límites del alcance, secretos que nunca llegan a la IA y el bot; y los servicios privados: visitante autorizado entra, otra máquina con la clave no, frps no abre puertos, revocar y rotar cortan el acceso, y la migración de bases anteriores; una máquina conectada por WebSocket (como detrás de Cloudflare Tunnel) entra, publica y es expulsada al eliminarla; y los usuarios y grupos: primer administrador, técnico limitado a sus clientes (también en la IA) y a los grupos de esos clientes, cliente de solo lectura, cambio obligatorio de contraseña, 2FA con código de un solo uso, bloqueo por intentos, CSRF, cierre de sesión y auditoría; respaldos (al arrancar, manual, sin sesiones, descarga, retención, fallo con alerta, CLI de verificación y restauración, cifrado) y la página de estado (incluido el aviso de guacd caído con servicios RDP); y SNMP con agentes reales (Net-SNMP v2c y v3 SHA-256/AES y MD5/DES) y simulados (UPS, APC, impresora, switch) por el túnel: detección, alertas y normalización, interfaz vigilada, otra máquina con la clave rechazada, usuario interno del hub protegido, cambio de IP y permisos.
 
 ## Límites conocidos
 

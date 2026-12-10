@@ -5,7 +5,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const state = { token: null, me: null, machines: [], summary: null, events: [], snmp: [], openId: null, timer: null };
+const state = { token: null, me: null, machines: [], summary: null, events: [], snmp: [], groups: [], clients: [], openId: null, timer: null };
 const TOKEN_KEY = 'iit-hub-admin-token';
 
 // ---------- API ----------
@@ -64,7 +64,7 @@ const EVENT_STYLE = {
   alerta_enviada: 'info', alerta_fallida: 'bad', alertas_configuradas: 'info',
   alertas_activadas: 'info', alertas_desactivadas: 'warn', instalador_generado: 'info',
   usuario_creado: 'info', usuario_modificado: 'info', usuario_eliminado: 'warn', cliente_creado: 'info', cliente_renombrado: 'info',
-  cliente_eliminado: 'warn', cliente_cambiado: 'info', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
+  cliente_eliminado: 'warn', cliente_cambiado: 'info', cliente_grupo: 'info', grupo_creado: 'info', grupo_renombrado: 'info', grupo_eliminado: 'warn', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
   '2fa_activado': 'good', '2fa_desactivado': 'warn',
   snmp_agregado: 'info', snmp_modificado: 'info', snmp_eliminado: 'warn', snmp_alerta: 'bad', snmp_normal: 'good',
   respaldo_creado: 'good', respaldo_fallido: 'bad', respaldo_descargado: 'info', respaldo_eliminado: 'warn', respaldos_configurados: 'info',
@@ -84,7 +84,8 @@ const EVENT_LABEL = {
   reconexion: 'Reconexión pedida por el hub', accesos_descargados: 'Accesos descargados',
   usuario_creado: 'Usuario creado', usuario_modificado: 'Usuario modificado', usuario_eliminado: 'Usuario eliminado',
   cliente_creado: 'Cliente creado', cliente_renombrado: 'Cliente renombrado', cliente_eliminado: 'Cliente eliminado',
-  cliente_cambiado: 'Cambio de cliente', sesion_iniciada: 'Sesión iniciada', login_fallido: 'Ingreso fallido',
+  cliente_cambiado: 'Cambio de cliente', cliente_grupo: 'Cliente movido de grupo', grupo_creado: 'Grupo creado',
+  grupo_renombrado: 'Grupo modificado', grupo_eliminado: 'Grupo eliminado', sesion_iniciada: 'Sesión iniciada', login_fallido: 'Ingreso fallido',
   contrasena_cambiada: 'Contraseña cambiada', '2fa_activado': '2FA activado', '2fa_desactivado': '2FA desactivado',
   snmp_agregado: 'Equipo SNMP agregado', snmp_modificado: 'Equipo SNMP modificado', snmp_eliminado: 'Equipo SNMP eliminado',
   snmp_alerta: 'Alerta SNMP', snmp_normal: 'SNMP normalizado',
@@ -223,11 +224,13 @@ function applyRole() {
 
 async function refresh() {
   try {
-    const [summary, machines, events, snmp] = await Promise.all([
+    const [summary, machines, events, snmp, groups, clients] = await Promise.all([
       api('GET', '/summary'), api('GET', '/machines'), api('GET', '/events?limit=60'), api('GET', '/snmp/devices').catch(() => []),
+      api('GET', '/groups').catch(() => []), api('GET', '/clients').catch(() => []),
     ]);
-    Object.assign(state, { summary, machines, events, snmp });
+    Object.assign(state, { summary, machines, events, snmp, groups, clients });
     renderSummary();
+    renderGroupBar();
     renderMachines();
     renderEvents();
     const typing = $('#drawer').contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
@@ -239,6 +242,7 @@ async function refresh() {
 
 function renderSummary() {
   const s = state.summary;
+  if (s.version) $('#hub-version').textContent = 'v' + s.version.replace(/\.0$/, '');
   $('#t-machines').textContent = s.machines;
   $('#t-enabled').textContent = `${s.enabled} habilitadas`;
   $('#t-online').textContent = s.online;
@@ -277,14 +281,79 @@ function renderSummary() {
   }
 }
 
+// ---------- grupos (v2.0): Grupo → Cliente → Equipos ----------
+const NO_GROUP = '__sin_grupo__';
+const NO_CLIENT = '__sin_cliente__';
+const prefs = (() => {
+  const KEY = 'iit-hub-vista';
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}
+  return {
+    get: (k, d) => (v[k] === undefined ? d : v[k]),
+    set: (k, val) => { v[k] = val; try { localStorage.setItem(KEY, JSON.stringify(v)); } catch {} },
+  };
+})();
+const collapsed = () => new Set(prefs.get('plegados', []));
+
+/** Grupo de una máquina según su cliente (null = sin grupo). */
+function groupOf(m) {
+  const c = state.clients.find((x) => x.id === m.clientId);
+  const gid = c?.group_id || null;
+  return gid && state.groups.some((g) => g.id === gid) ? gid : null;
+}
+const groupName = (gid) => (gid === NO_GROUP ? 'Sin grupo' : state.groups.find((g) => g.id === gid)?.name || gid);
+const groupColor = (gid) => state.groups.find((g) => g.id === gid)?.color || 'var(--line-2)';
+
 function filtered() {
   const q = $('#search').value.trim().toLowerCase();
   const f = $('#filter').value;
+  const g = state.groupFilter || 'all';
   return state.machines.filter((m) => {
     if (f !== 'all' && machineState(m) !== f) return false;
+    if (g !== 'all' && (groupOf(m) || NO_GROUP) !== g) return false;
     if (!q) return true;
-    return [m.name, m.client, m.id, m.description].some((v) => (v || '').toLowerCase().includes(q));
+    return [m.name, m.client, m.id, m.description, groupOf(m) ? groupName(groupOf(m)) : ''].some((v) => (v || '').toLowerCase().includes(q));
   });
+}
+
+/** Agrupa la lista: [{ id, name, color, clients: [{ id, name, machines }] }] en el orden de los grupos. */
+function buildSections(list) {
+  const byGroup = new Map();
+  for (const m of list) {
+    const gid = groupOf(m) || NO_GROUP;
+    if (!byGroup.has(gid)) byGroup.set(gid, new Map());
+    const cid = m.clientId || NO_CLIENT;
+    const clients = byGroup.get(gid);
+    if (!clients.has(cid)) clients.set(cid, { id: cid, name: m.client || 'Sin cliente', machines: [] });
+    clients.get(cid).machines.push(m);
+  }
+  const order = [...state.groups.map((g) => g.id), NO_GROUP];
+  return order.filter((gid) => byGroup.has(gid)).map((gid) => ({
+    id: gid, name: groupName(gid), color: gid === NO_GROUP ? '' : groupColor(gid),
+    clients: [...byGroup.get(gid).values()].sort((a, b) => (a.id === NO_CLIENT) - (b.id === NO_CLIENT) || a.name.localeCompare(b.name, 'es')),
+  }));
+}
+
+const countOnline = (ms) => ms.filter((m) => m.online).length;
+
+/** Barra de grupos: filtra la tabla por grupo y muestra cuántos equipos están en línea en cada uno. */
+function renderGroupBar() {
+  const bar = $('#group-bar');
+  if (!state.groups.length) { bar.innerHTML = ''; bar.classList.add('hidden'); state.groupFilter = 'all'; return; }
+  bar.classList.remove('hidden');
+  if (state.groupFilter && state.groupFilter !== 'all' && state.groupFilter !== NO_GROUP && !state.groups.some((g) => g.id === state.groupFilter)) state.groupFilter = 'all';
+  const all = state.machines;
+  const chip = (id, name, color, ms) => {
+    const on = countOnline(ms); const down = ms.filter((m) => m.enabled && !m.online).length;
+    return `<button class="gchip ${(state.groupFilter || 'all') === id ? 'active' : ''}" data-group-filter="${esc(id)}" style="--g:${esc(color || 'var(--cyan)')}">
+      <span class="gdot"></span><span class="gname">${esc(name)}</span>
+      <span class="gcount" title="${on} en línea de ${ms.length}">${on}/${ms.length}</span>${down ? `<span class="gdown" title="${down} fuera de línea">${down}</span>` : ''}
+    </button>`;
+  };
+  const noGroup = all.filter((m) => !groupOf(m));
+  bar.innerHTML = chip('all', 'Todos', 'var(--cyan)', all)
+    + state.groups.map((g) => chip(g.id, g.name, g.color, all.filter((m) => groupOf(m) === g.id))).join('')
+    + (noGroup.length ? chip(NO_GROUP, 'Sin grupo', 'var(--dim)', noGroup) : '');
 }
 
 function serviceLine(s) {
@@ -320,9 +389,30 @@ function renderMachines() {
     el.innerHTML = `<div class="empty">Ninguna máquina coincide con el filtro.</div>`;
     return;
   }
-  el.innerHTML = `<table class="machines-table">
+  const sections = buildSections(list);
+  const showGroups = state.groups.length > 0;
+  const folded = collapsed();
+  const searching = !!$('#search').value.trim();
+  const body = sections.map((g) => {
+    const ms = g.clients.flatMap((c) => c.machines);
+    const isFolded = showGroups && folded.has(g.id) && !searching;
+    const head = showGroups ? `<tr class="group-row ${isFolded ? 'folded' : ''}" data-group-toggle="${esc(g.id)}" style="--g:${esc(g.color || 'var(--dim)')}">
+      <td colspan="6"><div class="group-head">
+        <span class="caret" aria-hidden="true">▾</span>
+        <span class="gdot"></span>
+        <span class="gtitle">${esc(g.name)}</span>
+        <span class="gmeta">${[g.clients.some((c) => c.id !== NO_CLIENT) ? plural(g.clients.filter((c) => c.id !== NO_CLIENT).length, 'cliente') : '', plural(ms.length, 'equipo')].filter(Boolean).join(' · ')}</span>
+        <span class="gbar" title="${countOnline(ms)} en línea de ${ms.length}"><span style="width:${ms.length ? Math.round(countOnline(ms) * 100 / ms.length) : 0}%"></span></span>
+        <span class="gonline">${countOnline(ms)}/${ms.length} en línea</span>
+      </div></td></tr>` : '';
+    const rows = isFolded ? '' : g.clients.map((c) => `<tr class="client-row" style="--g:${esc(g.color || 'var(--purple)')}"><td colspan="6"><div class="client-head">
+        <span class="cname">${esc(c.name)}</span><span class="cmeta">${countOnline(c.machines)}/${c.machines.length} en línea</span></div></td></tr>`
+      + c.machines.map(machineRow).join('')).join('');
+    return `<tbody class="group-body">${head}${rows}</tbody>`;
+  }).join('');
+  el.innerHTML = `<table class="machines-table grouped">
     <thead><tr><th>Estado</th><th>Equipo</th><th>Cliente</th><th>Conexión</th><th>Servicios</th><th><span class="sr-only">Acciones</span></th></tr></thead>
-    <tbody>${list.map(machineRow).join('')}</tbody>
+    ${body}
   </table>`;
 }
 
@@ -363,7 +453,27 @@ function renderEvents() {
 
 $('#search').addEventListener('input', renderMachines);
 $('#filter').addEventListener('change', renderMachines);
+$('#group-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-group-filter]');
+  if (!b) return;
+  state.groupFilter = b.dataset.groupFilter;
+  prefs.set('grupo', state.groupFilter);
+  renderGroupBar(); renderMachines();
+});
+$('#fold-all').addEventListener('click', () => {
+  const ids = [...state.groups.map((g) => g.id), NO_GROUP];
+  const allFolded = ids.every((id) => collapsed().has(id));
+  prefs.set('plegados', allFolded ? [] : ids);
+  renderMachines();
+});
 $('#machines').addEventListener('click', (e) => {
+  const gt = e.target.closest('[data-group-toggle]');
+  if (gt) {
+    const set = collapsed(); const id = gt.dataset.groupToggle;
+    if (set.has(id)) set.delete(id); else set.add(id);
+    prefs.set('plegados', [...set]);
+    return renderMachines();
+  }
   const rem = e.target.closest('[data-remote]');
   if (rem) { state.connectOpen = null; renderMachines(); return openRemote(rem.dataset.machine, rem.dataset.remote); }
   const con = e.target.closest('[data-connect]');
@@ -1256,6 +1366,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- arranque ----------
 
 async function start() {
+  state.groupFilter = prefs.get('grupo', 'all');
   try { state.me = await api('GET', '/auth/me'); }
   catch { return endSession(); }
   applyRole();

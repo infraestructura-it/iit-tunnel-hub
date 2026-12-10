@@ -445,6 +445,27 @@ TM=$(jq -r .machine.id "$WORK/tecm.json")
 check "el técnico registra en su cliente y queda auditado" '[ "$(api GET "/events?machine=$TM" | jq -r ".[] | select(.kind==\"registrada\") | .actor")" = tec1 ]'
 check "el técnico solo ve eventos de sus máquinas" '[ "$(sapi tec1 GET "/events?limit=200" | jq "[.[] | select(.machine_id != \"$ID\" and .machine_id != \"$TM\")] | length")" = 0 ]'
 
+echo "11b. Grupos (v2.0): nivel por encima de los clientes"
+check "versión 2.0.0 en el resumen y en health" '[ "$(api GET /summary | jq -r .version)" = 2.0.0 ] && [ "$(curl -s $API/health | jq -r .version)" = 2.0.0 ]'
+check "grupo con color inválido → 400" '[ "$(scode admin POST /groups -d "{\"name\":\"X\",\"color\":\"rojo\"}")" = 400 ] && [ "$(scode admin POST /groups -d "{\"name\":\"  \"}")" = 400 ]'
+check "crear grupo (id sin acentos)" '[ "$(sapi admin POST /groups -d "{\"name\":\"Clínicas\",\"color\":\"#A78BFA\"}" | jq -r ".id + \" \" + .color")" = "clinicas #a78bfa" ]'
+check "nombre de grupo repetido (sin distinguir mayúsculas) → 409" '[ "$(scode admin POST /groups -d "{\"name\":\"CLÍNICAS\"}")" = 409 ]'
+sapi admin POST /groups -d '{"name":"Hoteles","color":"#fbbf24"}' >/dev/null
+check "asignar el grupo a un cliente" '[ "$(sapi admin PATCH /clients/clinica-norte -d "{\"groupId\":\"clinicas\"}" | jq -r .group_id)" = clinicas ] && [ "$(api GET /clients | jq -r ".[] | select(.id==\"clinica-norte\") | .group_id")" = clinicas ]'
+check "grupo inexistente → 400 y el cliente no cambia" '[ "$(scode admin PATCH /clients/hotel-sur -d "{\"groupId\":\"no-existe\"}")" = 400 ] && [ "$(api GET /clients | jq -r ".[] | select(.id==\"hotel-sur\") | .group_id")" = null ]'
+check "crear cliente directamente en un grupo" '[ "$(sapi admin POST /clients -d "{\"name\":\"Hotel Norte\",\"groupId\":\"hoteles\"}" | jq -r .group_id)" = hoteles ]'
+sapi admin PATCH /clients/hotel-sur -d '{"groupId":"hoteles"}' >/dev/null
+check "el grupo cuenta sus clientes y máquinas" '[ "$(api GET /groups | jq -r ".[] | select(.id==\"clinicas\") | \"\(.clients) \(.machines)\"")" = "1 2" ] && [ "$(api GET /groups | jq -r ".[] | select(.id==\"hoteles\") | .clients")" = 2 ]'
+check "renombrar un cliente no le quita el grupo" '[ "$(sapi admin PATCH /clients/hotel-sur -d "{\"name\":\"Hotel Sur\"}" | jq -r .group_id)" = hoteles ]'
+check "el técnico solo ve los grupos de sus clientes" '[ "$(sapi tec1 GET /groups | jq -r "[.[].id] | join(\",\")")" = clinicas ]'
+check "el técnico no administra grupos ni mueve clientes" '[ "$(scode tec1 POST /groups -d "{\"name\":\"Mio\"}")" = 403 ] && [ "$(scode tec1 PATCH /groups/clinicas -d "{\"name\":\"Mio\"}")" = 403 ] && [ "$(scode tec1 PATCH /clients/clinica-norte -d "{\"groupId\":null}")" = 403 ]'
+check "/auth/me trae el grupo de cada cliente" '[ "$(sapi tec1 GET /auth/me | jq -r ".clients[0].groupId")" = clinicas ]'
+check "reordenar grupos con position" 'sapi admin PATCH /groups/hoteles -d "{\"position\":0}" >/dev/null && [ "$(api GET /groups | jq -r "[.[].id] | join(\",\")")" = "hoteles,clinicas" ]'
+check "position inválida → 400" '[ "$(scode admin PATCH /groups/hoteles -d "{\"position\":-1}")" = 400 ]'
+check "borrar un grupo deja a sus clientes sin grupo (no borra clientes ni máquinas)" '[ "$(scode admin DELETE /groups/hoteles)" = 200 ] && [ "$(api GET /clients | jq -r ".[] | select(.id==\"hotel-sur\") | .group_id")" = null ] && [ "$(api GET /machines/$HOT | jq -r .id)" = "$HOT" ]'
+check "eventos de grupos auditados" '[ "$(api GET "/events?limit=200" | jq "[.[] | select(.kind|test(\"grupo_|cliente_grupo\"))] | length")" -ge 4 ]'
+sapi admin DELETE /clients/hotel-norte >/dev/null
+
 # IA: el chat general del técnico solo ve sus máquinas; las aprobaciones quedan a su nombre
 api PUT /machines/$ID/ai-scope --data @"$WORK/scope.json" >/dev/null
 tsay() { jq -n --arg t "$3" '{text:$t}' | sapi "$1" POST "/ai/conversations/$2/messages" --data @- ; }
@@ -578,7 +599,8 @@ rticket() { api POST /machines/remota/remote -d "{\"service\":\"$1\"}" | jq -r .
 wsc() { node "$ROOT/test/ws-client.js" "$@" || true; } # el cliente sale con 1 si la sesión falla: se evalúa su salida
 WSU="ws://127.0.0.1:$PORT/api/remote/ws?t="
 T1=$(rticket vnc)
-check "VNC: el navegador recibe el saludo RFB y el eco por el túnel privado" 'wait_for_long "node $ROOT/test/ws-client.js \"$WSU$(rticket vnc)\" vnc | grep -q \"^OK\""'
+# El ticket es de un solo uso: se pide uno nuevo en cada reintento (\$(…) se evalúa dentro de wait_for_long)
+check "VNC: el navegador recibe el saludo RFB y el eco por el túnel privado" 'wait_for_long "node $ROOT/test/ws-client.js \"$WSU\$(rticket vnc)\" vnc | grep -q \"^OK\""'
 check "el ticket de sesión sirve una sola vez" 'wsc "$WSU$T1" vnc >/dev/null; wsc "$WSU$T1" vnc | grep -q "ERROR rechazado"'
 check "WebSocket desde otro origen → rechazado" 'wsc "$WSU$(rticket vnc)" vnc root http://malo.example | grep -q "ERROR rechazado"'
 check "ticket inventado → rechazado" 'wsc "${WSU}inventado" vnc | grep -q "ERROR rechazado"'
