@@ -314,3 +314,20 @@ test('accesos: el visitante MQTT va solo si la máquina tiene telemetría', () =
   assert.match(t, /serverName = "mqtt"/);
   assert.match(t, /bindPort = 1883/);
 });
+
+test('instalador Linux: la telemetría solo va si se pide, con la clave y el puerto del túnel', () => {
+  const { PLATFORMS } = require(path.join(SRC, 'installers.js'));
+  const frps = { bindPort: 7000, publicAddr: 'tuneles.x', authToken: 'a', clientTransport: 'tcp', clientPort: 7000, subdomainHost: 'clientes.x' };
+  const m = { id: 'pi', name: 'Pi' };
+  const sin = PLATFORMS.linux.build(m, [], frps, 'tok-1', 'tuneles.x', '', { hubUrl: 'https://hub.x:8443' });
+  assert.ok(!sin.includes('install_telemetry'));
+  const con = PLATFORMS.linux.build(m, [], frps, 'tok-1', 'tuneles.x', '', { hubUrl: 'https://hub.x:8443', telemetry: { password: 'Clave_MQTT-1', port: 1883 } });
+  assert.match(con, /install_telemetry; exit 0/);
+  assert.match(con, /IIT_CLAVE='Clave_MQTT-1' python3 "\$TMPT" instalar --usuario "\$MACHINE_ID" --puerto 1883/);
+  assert.match(con, /https:\/\/hub\.x:8443\/clientes\/iit-telemetria\.py/);
+  assert.match(con, /iit-telemetria desinstalar/, 'al desinstalar la máquina también se quita la telemetría');
+  assert.throws(() => PLATFORMS.linux.build(m, [], frps, 'tok-1', 'tuneles.x', '', { hubUrl: 'https://hub.x', telemetry: { password: "x'; rm -rf /", port: 1883 } }), /inesperados/);
+  try {
+    execFileSync('bash', ['-n'], { input: con });
+  } catch (e) { assert.fail('el instalador con telemetría no es bash válido: ' + e.message); }
+});

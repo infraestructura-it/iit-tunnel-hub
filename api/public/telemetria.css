@@ -102,3 +102,13 @@
 label.tm-only, label.tm-check { display: flex; text-transform: none; letter-spacing: normal; font-size: 12px; }
 label.tm-check { font-size: 13px; color: var(--text); }
 .tm-only input, .tm-check input { width: auto; margin: 0; accent-color: var(--cyan); }
+
+/* Activar con un solo comando */
+.tm-one-step { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin: 14px 0 8px; }
+.tm-one-step span { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--cyan) 18%, transparent); color: var(--cyan); font-family: var(--code); font-size: 12px; }
+.code-block.big pre { font-size: 14px; padding: 4px 0; }
+.tm-one-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--muted); font-size: 13px; }
+.tm-dot.wait { background: var(--cyan); animation: tm-pulse 1.2s infinite ease-in-out; }
+@keyframes tm-pulse { 50% { opacity: .25; } }
+.tm-manual { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.tm-manual summary { cursor: pointer; color: var(--muted); font-size: 13px; }

@@ -22,10 +22,16 @@ function header(machine, comment) {
  * opts.hubUrl + opts.agent: además instala iit-agente (pantalla por WebRTC directo), descargado del propio hub.
  * El agente usa el mismo id y token de la máquina; si no se puede descargar, la pantalla sigue yendo por el túnel.
  */
+/**
+ * opts.telemetry = { password, port }: al confirmar la conexión instala también el cliente de telemetría MQTT
+ * (clientes/iit-telemetria.py del propio hub) con la clave MQTT del equipo, por el túnel privado (127.0.0.1:port).
+ */
 function linuxInstaller(machine, services, frps, token, serverAddr, access = '', opts = {}) {
   const accessPath = accessFileName(machine.id, '/etc/iit-frpc/');
   const hubUrl = /^https?:\/\/[A-Za-z0-9.:\[\]-]+$/.test(opts.hubUrl || '') ? opts.hubUrl : '';
   const agent = !!(opts.agent && hubUrl);
+  const tm = opts.telemetry && hubUrl ? opts.telemetry : null;
+  if (tm && (!/^[A-Za-z0-9_-]+$/.test(tm.password) || !Number.isInteger(tm.port))) throw new Error('clave MQTT con caracteres inesperados');
   if (!/^[A-Za-z0-9_-]+$/.test(token)) throw new Error('token con caracteres inesperados');
   const toml = frpcToml(machine, services, frps, token, { serverAddr, certDir: '/etc/iit-frpc/certs', accessFile: accessPath });
   if ([toml, access].some((x) => x.split('\n').some((l) => ['IIT_FRPC_TOML', 'IIT_ACCESOS'].includes(l.trim())))) throw new Error('marcador reservado en la configuración');
@@ -74,6 +80,7 @@ stop_frpc() {
 
 if [ "\${1:-}" = "--desinstalar" ]; then
   info "Desinstalando IIT frpc…"
+  if [ -x /usr/local/bin/iit-telemetria ]; then python3 /usr/local/bin/iit-telemetria desinstalar >/dev/null 2>&1 || true; fi
   stop_frpc
   stop_agent
   rm -f "$UNIT" "$BIN" "$AGENT_UNIT" "$AGENT_BIN"; rm -rf "$DIR"
@@ -203,12 +210,26 @@ IIT_AGENT_UNIT
   fi
 }
 case "$ARCH" in amd64|arm64|arm) install_agent ;; esac
+` : ''}${tm ? `# Telemetría MQTT: el cliente publica por el túnel privado (visitante iit-mqtt en 127.0.0.1:${tm.port})
+install_telemetry() {
+  info "Instalando la telemetría (MQTT)…"
+  if ! command -v python3 >/dev/null 2>&1; then
+    err "python3 no está instalado: la telemetría no se instaló (instálelo con apt install python3 y genere otro código)"; return 0
+  fi
+  local TMPT; TMPT="$(mktemp)"
+  if ! fetch "${hubUrl}/clientes/iit-telemetria.py" > "$TMPT" 2>/dev/null || ! head -n1 "$TMPT" | grep -q python3; then
+    rm -f "$TMPT"; err "No se pudo descargar el cliente de telemetría del hub"; return 0
+  fi
+  for _ in $(seq 1 30); do (exec 3<>/dev/tcp/127.0.0.1/${tm.port}) 2>/dev/null && break; sleep 1; done
+  if IIT_CLAVE='${tm.password}' python3 "$TMPT" instalar --usuario "$MACHINE_ID" --puerto ${tm.port}; then :; else err "La telemetría no quedó instalada: revise el mensaje de arriba"; fi
+  rm -f "$TMPT"
+}
 ` : ''}info "Verificando conexión con el servidor…"
 for _ in $(seq 1 15); do
   sleep 1
   LOG="$(read_log || true)"
   if echo "$LOG" | grep -q "login to server success"; then
-    echo; ok "¡Conectada! La máquina $MACHINE_ID ya aparece en línea en el panel."; exit 0
+    echo; ok "¡Conectada! La máquina $MACHINE_ID ya aparece en línea en el panel."${tm ? '; install_telemetry' : ''}; exit 0
   fi
   if echo "$LOG" | grep -qE "token|inválid|no registrada|deshabilitada"; then
     echo; err "El servidor rechazó la conexión:"; echo "$LOG" | grep -E "error" | tail -n 2
