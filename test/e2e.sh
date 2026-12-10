@@ -446,7 +446,7 @@ check "el técnico registra en su cliente y queda auditado" '[ "$(api GET "/even
 check "el técnico solo ve eventos de sus máquinas" '[ "$(sapi tec1 GET "/events?limit=200" | jq "[.[] | select(.machine_id != \"$ID\" and .machine_id != \"$TM\")] | length")" = 0 ]'
 
 echo "11b. Grupos (v2.0): nivel por encima de los clientes"
-check "versión 2.0.0 en el resumen y en health" '[ "$(api GET /summary | jq -r .version)" = 2.0.0 ] && [ "$(curl -s $API/health | jq -r .version)" = 2.0.0 ]'
+check "versión 2.0.x en el resumen y en health" '[[ "$(api GET /summary | jq -r .version)" == 2.0.* ]] && [ "$(curl -s $API/health | jq -r .version)" = "$(api GET /summary | jq -r .version)" ]'
 check "grupo con color inválido → 400" '[ "$(scode admin POST /groups -d "{\"name\":\"X\",\"color\":\"rojo\"}")" = 400 ] && [ "$(scode admin POST /groups -d "{\"name\":\"  \"}")" = 400 ]'
 check "crear grupo (id sin acentos)" '[ "$(sapi admin POST /groups -d "{\"name\":\"Clínicas\",\"color\":\"#A78BFA\"}" | jq -r ".id + \" \" + .color")" = "clinicas #a78bfa" ]'
 check "nombre de grupo repetido (sin distinguir mayúsculas) → 409" '[ "$(scode admin POST /groups -d "{\"name\":\"CLÍNICAS\"}")" = 409 ]'

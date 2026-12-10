@@ -7,6 +7,8 @@ function openAccount(forced = false) {
   const me = state.me?.user;
   if (!me) return;
   const modal = $('#account-modal');
+  // Ya está abierto por el cambio obligatorio: no reiniciar el formulario (borraría lo que la persona escribe)
+  if (forced && !modal.classList.contains('hidden') && modal.dataset.locked === '1') return;
   modal.dataset.locked = forced ? '1' : '';
   $('#account-forced').classList.toggle('hidden', !forced);
   $('#account-close').classList.toggle('hidden', forced);
