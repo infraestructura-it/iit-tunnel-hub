@@ -808,8 +808,17 @@ check "la métrica alimenta el sensor del Datacenter con la misma clave" 'tmpub 
 check "borrar una métrica borra su historial" '[ "$(scode admin DELETE /telemetry/$TMID/metrics/ups.carga)" = 200 ] && [ "$(api GET /telemetry/$TMID | jq "[.metrics[].key] | index(\"ups.carga\")")" = null ]'
 TMPW2=$(api POST /telemetry/$TMID/credentials | jq -r .password)
 check "rotar la clave: la vieja deja de servir y la nueva entra" '! tmpub "$TMPW" temp 23 && tmpub "$TMPW2" temp 23 && [ "$(tmval temp value)" = 23 ]'
+# Un solo comando: el código con telemetría activa, rota la clave y el instalador Linux deja el cliente funcionando
+TMCODE=$(api POST /enrollments -d "{\"machine\":\"$TMID\",\"telemetry\":true,\"autoServices\":false}" | jq -r .code)
+# (otra IP: la sección 12 deja bloqueada a 127.0.0.1 por intentos fallidos a propósito)
+curl -s -H "Content-Type: application/json" -H "X-Forwarded-For: 10.20.30.40" "$API/enroll" -d "{\"code\":\"$TMCODE\",\"platform\":\"linux\",\"hostname\":\"sensor\"}" > "$WORK/tm-inst.sh"
+TMPW3=$(grep -o "IIT_CLAVE='[A-Za-z0-9_-]*'" "$WORK/tm-inst.sh" | cut -d"'" -f2)
+check "código con telemetría: el instalador Linux trae el túnel MQTT y el cliente con la clave" 'bash -n "$WORK/tm-inst.sh" && grep -q "install_telemetry; exit 0" "$WORK/tm-inst.sh" && grep -q "serverName = \"mqtt\"" "$WORK/tm-inst.sh" && grep -q "/clientes/iit-telemetria.py" "$WORK/tm-inst.sh" && [ ${#TMPW3} -ge 40 ]'
+check "la clave del instalador entra al broker y la anterior deja de servir" 'tmpub "$TMPW3" temp 21 && [ "$(tmval temp value)" = 21 ] && ! tmpub "$TMPW2" temp 22'
+TMCODE2=$(api POST /enrollments -d "{\"machine\":\"$TMID\",\"telemetry\":true,\"autoServices\":false}" | jq -r .code)
+check "en Windows el código con telemetría no toca la clave (cliente solo Linux) y lo registra" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -H "X-Forwarded-For: 10.20.30.40" "$API/enroll" -d "{\"code\":\"$TMCODE2\",\"platform\":\"windows\",\"hostname\":\"sensor\"}")" = 200 ] && tmpub "$TMPW3" temp 20 && api GET "/events?machine=$TMID" | jq -r ".[].kind" | grep -q telemetria_omitida'
 api PATCH /telemetry/$TMID -d '{"enabled":false}' >/dev/null
-check "desactivar corta la telemetría y quita el visitante de los accesos" '! tmpub "$TMPW2" temp 24 && ! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
+check "desactivar corta la telemetría y quita el visitante de los accesos" '! tmpub "$TMPW3" temp 24 && ! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
 check "el frpc de una máquina no puede publicar un servicio llamado como el del hub" 'api GET "/events?machine=$TMID" | jq -e "length > 0" >/dev/null && [ "$(curl -s -X POST -H "content-type: application/json" "http://127.0.0.1:19000/frp/handler?op=NewProxy" -d "{\"content\":{\"user\":{\"user\":\"_hub\"},\"proxy_name\":\"_hub.otro\",\"proxy_type\":\"tcp\"}}" | jq -r .reject)" = true ]'
 kill $TMPID 2>/dev/null; api DELETE /machines/$TMID >/dev/null
 

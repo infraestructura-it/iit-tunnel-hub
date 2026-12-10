@@ -5,7 +5,7 @@
 const enroll = { machine: null, timer: null, expiresAt: 0 };
 const ENROLL_STATUS = { vigente: ['state-online', 'vigente'], usado: ['stcp', 'usado'], vencido: ['state-offline', 'vencido'], revocado: ['state-offline', 'revocado'] };
 
-function openEnroll(machine = null) {
+function openEnroll(machine = null, opts = {}) {
   enroll.machine = machine;
   clearInterval(enroll.timer);
   const f = $('#enroll-form');
@@ -17,6 +17,7 @@ function openEnroll(machine = null) {
   $('#enroll-visitor-row').classList.toggle('hidden', !!machine);
   $('#enroll-reuse-row').classList.toggle('hidden', !!machine);
   $('#enroll-auto').checked = true;
+  $('#enroll-telemetry').checked = !!opts.telemetry;
   $('#enroll-reuse').checked = true;
   $('#enroll-current-row').classList.toggle('hidden', !machine);
   if (machine) {
@@ -49,7 +50,7 @@ async function loadEnrollments() {
         const [cls, label] = ENROLL_STATUS[e.status] || ['', e.status];
         const target = e.mode === 'maquina' ? esc(e.machine)
           : `nueva · ${esc(e.client || 'sin cliente')}${e.services?.length || e.visitor ? `<div class="hint" style="margin:2px 0 0">${(e.services || []).map((x) => esc(x.name)).join(', ')}${e.visitor ? ' · acceso: ' + esc(e.visitor) : ''}</div>` : ''}`;
-        const extra = [e.autoServices ? 'servicios del sistema' : '', e.reuse ? 'reutiliza' : ''].filter(Boolean).join(' · ');
+        const extra = [e.autoServices ? 'servicios del sistema' : '', e.reuse ? 'reutiliza' : '', e.telemetry ? 'telemetría' : ''].filter(Boolean).join(' · ');
         const detail = e.status === 'usado'
           ? `${esc(e.usedMachine || '')} · ${esc(e.usedHost || '')} · ${ago(e.usedAt)}`
           : e.status === 'vigente' ? `vence ${remaining(e.expiresAt)}` : '';
@@ -79,7 +80,7 @@ function tickExpiry() {
 $('#enroll-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
-  const body = { minutes: Number(f.minutes), serverAddr: f.serverAddr.trim(), autoServices: $('#enroll-auto').checked };
+  const body = { minutes: Number(f.minutes), serverAddr: f.serverAddr.trim(), autoServices: $('#enroll-auto').checked, telemetry: $('#enroll-telemetry').checked };
   if (enroll.machine) body.machine = enroll.machine.id;
   else {
     if (f.client) body.client = f.client;

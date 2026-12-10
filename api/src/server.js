@@ -38,7 +38,7 @@ const DC = require('./datacenter');
 const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -1717,7 +1717,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     serverAddr: e.server_addr, createdBy: e.created_by, createdAt: e.created_at, expiresAt: e.expires_at,
     status: enrollStatus(e), usedAt: e.used_at, usedIp: e.used_ip, usedHost: e.used_host, usedMachine: e.used_machine,
     services: (() => { try { return JSON.parse(e.services || '[]'); } catch { return []; } })(), visitor: e.visitor_id || null,
-    autoServices: !!e.auto_services, reuse: !!e.reuse,
+    autoServices: !!e.auto_services, reuse: !!e.reuse, telemetry: !!e.telemetry,
   });
   /** Busca un código vigente. Devuelve { e } o { error } con un mensaje para mostrar en el equipo. */
   const findEnrollment = (raw, ip) => {
@@ -1757,6 +1757,9 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     // reutilizar la máquina del mismo cliente con el mismo nombre de equipo en vez de crear "nombre-2"
     const autoServices = body.autoServices !== false;
     const reuse = !machineId && body.reuse !== false;
+    // Telemetría MQTT: al canjear en Linux se activa (clave nueva) y el instalador deja el cliente funcionando
+    const withTelemetry = body.telemetry === true;
+    if (withTelemetry && !telemetry) throw M.bad('la telemetría MQTT está deshabilitada en este hub (MQTT_ENABLED=0)');
     if (!machineId && body.visitor && (autoServices || services.some((x) => x.type === 'stcp'))) visitorId = mustMachine(String(body.visitor), ctx).id;
     const minutes = Math.min(Math.max(Math.round(Number(body.minutes) || E.MINUTES.def), E.MINUTES.min), E.MINUTES.max);
     const base = E.baseUrl(req, config);
@@ -1765,12 +1768,12 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const code = E.newCode();
     const norm = E.normalizeCode(code);
     const e = store.createEnrollment({
-      codeHash: E.hashCode(norm), hint: E.hintOf(norm), machineId, clientId, serverAddr, services, visitorId, autoServices, reuse,
+      codeHash: E.hashCode(norm), hint: E.hintOf(norm), machineId, clientId, serverAddr, services, visitorId, autoServices, reuse, telemetry: withTelemetry,
       createdBy: ctx.actor, expiresAt: Math.floor(Date.now() / 1000) + minutes * 60,
     });
     const target = (machineId ? 'reinstalar esta máquina'
       : `máquina nueva${clientId ? ' de ' + store.getClient(clientId).name : ' sin cliente'}${services.length ? ' con ' + services.map((x) => x.name).join(', ') : ''}${visitorId ? ' (acceso desde ' + visitorId + ')' : ''}`)
-      + (autoServices ? ' · servicios según el sistema' : '') + (reuse ? ' · reutiliza la del mismo nombre' : '');
+      + (autoServices ? ' · servicios según el sistema' : '') + (reuse ? ' · reutiliza la del mismo nombre' : '') + (withTelemetry ? ' · con telemetría' : '');
     store.event(machineId, 'codigo_generado', `${target} · …${e.hint} · vence en ${minutes} min · servidor ${serverAddr}`, 0);
     return [201, { enrollment: enrollView(e), code, base, loopback: E.isLoopback(base), serverAdjusted: adjusted, commands: E.commands(base, code) }];
   }, 'admin');
@@ -1872,6 +1875,16 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const snmpDevs = store.snmpOf(m.id);
     const svcsNow = store.servicesOf(m.id);
     const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || svcsNow.some((x) => browserKind(x) === 'vnc') };
+    // Telemetría (solo Linux por ahora): clave MQTT nueva que va dentro del instalador; antes de armar los accesos
+    if (e.telemetry && telemetry) {
+      if (platform === 'linux') {
+        const had = store.getTmDevice(m.id);
+        agentOpts.telemetry = { password: telemetry.rotateSecret(m.id), port: config.mqtt.tunnelPort };
+        store.event(m.id, had ? 'telemetria_clave_rotada' : 'telemetria_activada', `instalación con código …${e.hint}`, 0);
+      } else {
+        store.event(m.id, 'telemetria_omitida', 'el cliente de telemetría por ahora es solo para Linux / Raspberry', 0);
+      }
+    }
     const text = P.build(m, svcsNow, config.frps, token, e.server_addr, grants.length || snmpDevs.length || mqttFor(m) ? M.accessToml(m, grants, snmpDevs, mqttFor(m)) : '', agentOpts);
     return [200, text, { 'content-type': 'text/plain; charset=utf-8' }];
   }, 'public');

@@ -139,7 +139,7 @@ function renderMain() {
     <div class="actions staff-only">
       ${!d.configured ? '<button class="btn primary small" data-act="enable">Activar telemetría</button>'
         : !d.enabled ? '<button class="btn primary small" data-act="enable">Reactivar (clave nueva)</button>'
-        : '<button class="btn small" data-act="howto">Cómo conectar</button><button class="btn small" data-act="rotate">Rotar clave</button><button class="btn small danger" data-act="disable">Desactivar</button>'}
+        : `<button class="btn small" data-act="howto">${role() === 'admin' ? 'Instalar en el equipo' : 'Cómo conectar'}</button><button class="btn small" data-act="rotate">Rotar clave</button><button class="btn small danger" data-act="disable">Desactivar</button>`}
     </div>
   </div>`;
   let body;
@@ -152,6 +152,7 @@ function renderMain() {
         <li><b>Directo con TLS</b>: al dominio del hub en el puerto 8883, para equipos sin frpc.</li>
       </ul>
       <button class="btn primary" data-act="enable">Activar telemetría</button>
+      ${role() === 'admin' ? '<div class="hint" style="margin-top:10px">Le daremos un solo comando para pegar en el equipo: deja todo instalado.</div>' : ''}
     </div>`;
   } else if (!d.metrics.length) {
     body = `<div class="tm-empty">${d.enabled ? 'Esperando el primer dato del equipo…' : 'La telemetría de este equipo está apagada.'}${d.enabled && isStaff() ? '<br><button class="btn small" data-act="howto" style="margin-top:12px">Ver cómo conectarlo</button>' : ''}</div>`;
@@ -281,6 +282,66 @@ $('#tm-m-delete').addEventListener('click', async () => {
   } catch (err) { $('#tm-m-error').textContent = err.message; }
 });
 
+// ---------- activar con un solo comando (código de instalación con telemetría) ----------
+
+const actv = { timer: null, poll: null, since: 0, machine: null };
+
+function stopActivate() { clearInterval(actv.timer); clearInterval(actv.poll); actv.machine = null; }
+
+/** Genera un código de un solo uso que reinstala el túnel del equipo e instala el cliente con su clave. */
+async function showActivate(d) {
+  stopActivate();
+  actv.machine = d.machineId;
+  actv.since = Math.floor(Date.now() / 1000);
+  $('#tm-c-title').textContent = 'Instalar la telemetría en el equipo';
+  $('#tm-c-sub').innerHTML = `${esc(d.name)} · <code>${esc(d.machineId)}</code>`;
+  $('#tm-c-body').innerHTML = '<div class="tm-empty">Generando el comando…</div>';
+  $('#tm-conn-modal').classList.remove('hidden');
+  let r;
+  try {
+    r = await api('POST', '/enrollments', { machine: d.machineId, telemetry: true, autoServices: false, minutes: 30 });
+  } catch (e) {
+    $('#tm-c-body').innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    return;
+  }
+  const cmd = r.commands.linux;
+  $('#tm-c-body').innerHTML = `
+    <div class="tm-one">
+      <div class="tm-one-step"><span>1</span>Abra una terminal en <b>${esc(d.name)}</b> (Linux / Raspberry) y pegue este comando:</div>
+      <div class="code-block big"><pre>${esc(cmd)}</pre><button class="btn primary small" data-copy="${esc(cmd)}">Copiar</button></div>
+      <div class="hint">Código de un solo uso · vence en <b id="tm-one-left">30:00</b>${r.loopback ? ' · ⚠ el hub se abrió por 127.0.0.1: el equipo no lo va a alcanzar' : ''}</div>
+      <div class="tm-one-step"><span>2</span>Listo. El comando reinstala el túnel del equipo con el broker MQTT, instala el cliente de telemetría con su clave (no hay que copiarla) y queda enviando cada 30 s.</div>
+      <div class="tm-one-status" id="tm-one-status"><span class="tm-dot wait"></span> Esperando que el equipo envíe datos…</div>
+    </div>
+    <details class="tm-manual">
+      <summary>Otros equipos: ESP32, Node-RED, PLC, Windows o configuración a mano</summary>
+      <p class="hint">Genera una clave MQTT para ponerla en el dispositivo. Si este equipo ya usa telemetría, la clave actual deja de servir.</p>
+      <button class="btn small" data-act="manual">Generar clave MQTT manual</button>
+    </details>`;
+  const until = r.enrollment.expiresAt;
+  const tick = () => {
+    const left = Math.max(0, until - Math.floor(Date.now() / 1000));
+    const el = $('#tm-one-left');
+    if (el) el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (!left) clearInterval(actv.timer);
+  };
+  tick(); actv.timer = setInterval(tick, 1000);
+  actv.poll = setInterval(async () => {
+    if ($('#tm-conn-modal').classList.contains('hidden')) return stopActivate();
+    try {
+      const x = await api('GET', `/telemetry/${encodeURIComponent(actv.machine)}`);
+      const fresh = x.metrics.some((m) => m.ts && m.ts >= actv.since);
+      if (fresh) {
+        clearInterval(actv.poll);
+        $('#tm-one-status').innerHTML = `<span class="tm-dot on"></span> <b>¡Recibiendo datos!</b> ${x.metrics.length} métricas de ${esc(x.name)}. <button class="btn small primary" data-close>Ver gráficas</button>`;
+        st.seriesAt = 0; load();
+      } else if (x.enabled) {
+        $('#tm-one-status').innerHTML = '<span class="tm-dot stale"></span> El código ya se usó: instalando en el equipo…';
+      }
+    } catch {}
+  }, 4000);
+}
+
 // ---------- conexión (clave una vez + instrucciones) ----------
 
 function showConnection(d, password) {
@@ -290,6 +351,7 @@ function showConnection(d, password) {
   const pw = password || '<CLAVE MQTT>';
   const origin = location.origin;
   const copy = (txt) => `<div class="code-block"><pre>${esc(txt)}</pre><button class="btn small" data-copy="${esc(txt)}">Copiar</button></div>`;
+  $('#tm-c-title').textContent = 'Conectar el equipo por MQTT (manual)';
   $('#tm-c-sub').innerHTML = `${esc(d.name)} · usuario MQTT <code>${esc(id)}</code> · topics <code>iit/${esc(id)}/…</code>`;
   $('#tm-c-body').innerHTML = `
     ${password ? `<div class="tm-secret">
@@ -338,15 +400,16 @@ document.addEventListener('click', async (e) => {
   if (mr) { st.mRange = mr.dataset.mrange; return drawMetric(); }
   const met = t.closest('[data-metric]');
   if (met) return openMetric(met.dataset.metric);
-  if (t.closest('[data-close]') || t.classList.contains('overlay')) { t.closest('.overlay')?.classList.add('hidden'); return; }
+  if (t.closest('[data-close]') || t.classList.contains('overlay')) { t.closest('.overlay')?.classList.add('hidden'); stopActivate(); return; }
   const cp = t.closest('[data-copy]');
   if (cp) { try { await navigator.clipboard.writeText(cp.dataset.copy); toast('Copiado'); } catch { toast('No se pudo copiar: selecciónelo a mano', true); } return; }
   const act = t.closest('[data-act]')?.dataset.act;
   if (!act) return;
   const d = cur();
   try {
-    if (act === 'enable' || act === 'rotate') {
-      if (act === 'rotate' && !confirm('¿Generar una clave MQTT nueva? La actual deja de servir y hay que actualizarla en el equipo.')) return;
+    if ((act === 'enable' || act === 'howto') && role() === 'admin') return showActivate(d);
+    if (act === 'enable' || act === 'rotate' || act === 'manual') {
+      if (act !== 'enable' && !confirm('¿Generar una clave MQTT nueva para configurarla a mano? La actual deja de servir y el equipo que la use deja de enviar hasta que se la cambie.')) return;
       const r = await api('POST', `/telemetry/${encodeURIComponent(d.machineId)}/credentials`);
       await load();
       showConnection(r, r.password);
