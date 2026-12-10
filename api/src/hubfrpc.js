@@ -1,6 +1,7 @@
 'use strict';
 // frpc propio del hub: entra a frps como el usuario interno "_hub" y abre, solo en 127.0.0.1, los
-// servicios privados que el hub necesita consultar (hoy: SNMP por sudp). Nadie más puede usar ese
+// servicios privados que el hub necesita consultar (SNMP por sudp, SSH/VNC/RDP del navegador). Además
+// publica un único servicio propio: el broker MQTT por stcp ("mqtt"), para la telemetría por el túnel. Nadie más puede usar ese
 // usuario: su token vive solo en memoria y en el archivo de configuración (permisos 600).
 //
 // El hub escribe data/hub-frpc.toml, arranca frpc y, cuando cambian los equipos, recarga con la API
@@ -37,9 +38,10 @@ class HubFrpc {
    * @param o.config      configuración del hub (frps.bindPort, frps.authToken, ai.frpsLocalAddr, dbPath)
    * @param o.visitors    () => [{ name, type: 'sudp'|'stcp', serverUser, serverName, secretKey, bindPort }]
    */
-  constructor({ config, visitors, root, log = console }) {
+  constructor({ config, visitors, proxies = () => [], root, log = console }) {
     this.config = config;
     this.visitors = visitors;
+    this.proxies = proxies; // servicios del propio hub que visitan los equipos (hoy: MQTT por stcp)
     this.log = log;
     this.token = crypto.randomBytes(32).toString('base64url');
     this.adminUser = 'hub';
@@ -85,6 +87,11 @@ class HubFrpc {
       'log.maxDays = 2',
     ];
     if (f.authToken) lines.push(`auth.token = ${q(f.authToken)}`);
+    for (const p of this.proxies()) {
+      lines.push('', '[[proxies]]',
+        `name = ${q(p.name)}`, `type = ${q(p.type)}`, 'localIP = "127.0.0.1"', `localPort = ${p.localPort}`,
+        `secretKey = ${q(p.secretKey)}`, 'allowUsers = ["*"]');
+    }
     for (const v of this.visitors()) {
       lines.push('', '[[visitors]]',
         `name = ${q(v.name)}`, `type = ${q(v.type)}`,
@@ -171,7 +178,7 @@ class HubFrpc {
     return {
       available: !!this.bin, binary: this.bin, running: !!this.proc, pid: this.proc?.pid ?? null,
       restarts: this.restarts, lastError: this.lastError, lastLoginAt: this.lastLoginAt,
-      visitors: this.visitors().length, adminPort: this.adminPort,
+      visitors: this.visitors().length, proxies: this.proxies().map((p) => p.name), adminPort: this.adminPort,
     };
   }
 }

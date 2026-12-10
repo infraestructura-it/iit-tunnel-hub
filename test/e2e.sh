@@ -36,6 +36,7 @@ export FRPS_API_URL=http://127.0.0.1:7500 FRPS_API_PASSWORD="dash-e2e"
 export ALERT_CHECK_SECONDS=1
 export ANTHROPIC_BASE_URL=http://127.0.0.1:19900 TELEGRAM_API_BASE=http://127.0.0.1:19800
 export GUACD_PORT=18822 REMOTE_PORT_BASE=26000
+export MQTT_PORT=18883 MQTT_TUNNEL_PORT=11883
 
 API="http://127.0.0.1:$PORT/api"
 AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json")
@@ -446,7 +447,7 @@ check "el técnico registra en su cliente y queda auditado" '[ "$(api GET "/even
 check "el técnico solo ve eventos de sus máquinas" '[ "$(sapi tec1 GET "/events?limit=200" | jq "[.[] | select(.machine_id != \"$ID\" and .machine_id != \"$TM\")] | length")" = 0 ]'
 
 echo "11b. Grupos (v2.0): nivel por encima de los clientes"
-check "versión 2.0.x en el resumen y en health" '[[ "$(api GET /summary | jq -r .version)" == 2.0.* ]] && [ "$(curl -s $API/health | jq -r .version)" = "$(api GET /summary | jq -r .version)" ]'
+check "versión 2.x en el resumen y en health" '[[ "$(api GET /summary | jq -r .version)" == 2.* ]] && [ "$(curl -s $API/health | jq -r .version)" = "$(api GET /summary | jq -r .version)" ]'
 check "grupo con color inválido → 400" '[ "$(scode admin POST /groups -d "{\"name\":\"X\",\"color\":\"rojo\"}")" = 400 ] && [ "$(scode admin POST /groups -d "{\"name\":\"  \"}")" = 400 ]'
 check "crear grupo (id sin acentos)" '[ "$(sapi admin POST /groups -d "{\"name\":\"Clínicas\",\"color\":\"#A78BFA\"}" | jq -r ".id + \" \" + .color")" = "clinicas #a78bfa" ]'
 check "nombre de grupo repetido (sin distinguir mayúsculas) → 409" '[ "$(scode admin POST /groups -d "{\"name\":\"CLÍNICAS\"}")" = 409 ]'
@@ -773,6 +774,44 @@ check "URL de cámara con esquema inválido → 400" '[ "$(api POST /dc/cameras 
 check "máquina deshabilitada no puede enviar lecturas → 401" 'api PATCH /machines/dc-sede -d "{\"enabled\":false}" >/dev/null; c=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "X-IIT-Machine: dc-sede" -H "Authorization: Bearer $DCTOKEN" -H "Content-Type: application/json" "$API/dc/ingest" -d "{\"readings\":[{\"key\":\"temp-rack\",\"value\":1}]}"); api PATCH /machines/dc-sede -d "{\"enabled\":true}" >/dev/null; [ "$c" = 401 ]'
 check "elimina sensor y cámara" '[ "$(api DELETE /dc/sensors/$SID | jq -r .deleted)" = true ] && [ "$(api DELETE /dc/cameras/$CAMID | jq -r .deleted)" = true ]'
 api DELETE /machines/dc-sede >/dev/null
+
+echo "13f. Telemetría MQTT (broker del hub por el túnel privado)"
+TMPY="$ROOT/api/public/clientes/iit-telemetria.py"
+hub_mqtt_online() { curl -s -u admin:dash-e2e http://127.0.0.1:7500/api/proxy/stcp | jq -e '.proxies[] | select(.name=="_hub.mqtt" and .status=="online")' >/dev/null; }
+tmpub() { IIT_USUARIO="$TMID" IIT_CLAVE="$1" IIT_PUERTO=11883 timeout 10 python3 "$TMPY" publicar "$2" "$3" >/dev/null 2>&1; }
+tmval() { api GET /telemetry/$TMID | jq -r ".metrics[] | select(.key==\"$1\") | .$2"; }
+api POST /machines -d '{"name":"Sensor MQTT"}' > "$WORK/tm.json"
+TMID=$(jq -r .machine.id "$WORK/tm.json"); mkdir -p "$WORK/tm"
+jq -r .frpcToml "$WORK/tm.json" > "$WORK/tm/frpc.toml"
+check "el broker escucha solo en 127.0.0.1 y el hub lo publica por stcp (_hub.mqtt)" 'grep -q "MQTT en 127.0.0.1:18883" "$WORK/api.log" && wait_for_long hub_mqtt_online'
+check "sin telemetría activa no hay visitante MQTT en los accesos" '! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
+api POST /telemetry/$TMID/credentials > "$WORK/tmcred.json"
+TMPW=$(jq -r .password "$WORK/tmcred.json")
+check "activar la telemetría entrega la clave una sola vez" '[ ${#TMPW} -ge 40 ] && [ "$(jq -r .connection.username "$WORK/tmcred.json")" = "$TMID" ] && [ "$(api GET /telemetry/$TMID | jq "has(\"password\")")" = false ]'
+# (la sesión vigente del usuario de cliente es h3; tec1 quedó deshabilitado en la sección 11)
+check "el cliente no activa telemetría ni ve equipos de otros" '[ "$(scode h3 POST /telemetry/$HOT/credentials)" = 403 ] && [ "$(scode h3 GET /telemetry/$TMID)" = 404 ] && [ "$(sapi h3 GET /telemetry | jq length)" = 0 ]'
+api GET /machines/$TMID/accesos.toml > "$WORK/tm/accesos-$TMID.toml"
+check "el archivo de accesos trae el visitante del broker" 'grep -q "serverUser = \"_hub\"" "$WORK/tm/accesos-$TMID.toml" && grep -q "serverName = \"mqtt\"" "$WORK/tm/accesos-$TMID.toml" && grep -q "bindPort = 11883" "$WORK/tm/accesos-$TMID.toml"'
+( cd "$WORK/tm" && exec "$FRP_DIR/frpc" -c frpc.toml > frpc.log 2>&1 ) & TMPID=$!; PIDS+=($TMPID)
+check "el equipo publica JSON por el túnel y aparecen las métricas" 'wait_for_long "tmpub \"$TMPW\" datos \"{\\\"temp\\\":24.5,\\\"hum\\\":61}\"" && [ "$(tmval temp value)" = 24.5 ] && [ "$(tmval temp unit)" = "°C" ] && [ "$(tmval hum value)" = 61 ]'
+check "un valor por topic también se acepta" 'tmpub "$TMPW" ups/carga 55 && [ "$(tmval ups.carga value)" = 55 ]'
+check "clave equivocada → rechazada y auditada" '! tmpub clave-mala temp 1 && wait_for "api GET \"/events?machine=$TMID\" | jq -r \".[].kind\" | grep -q mqtt_rechazado"'
+check "el estado del broker muestra el listener local y el túnel" 'api GET /telemetry/status | jq -e ".listeners[] | select(.kind==\"tcp\" and .port==18883)" >/dev/null && [ "$(api GET /telemetry/status | jq -r .tunnel)" = true ]'
+check "umbrales inválidos → 400" '[ "$(scode admin PATCH /telemetry/$TMID/metrics/temp -d "{\"critLow\":40,\"critHigh\":30}")" = 400 ] && [ "$(scode admin PATCH /telemetry/$TMID/metrics/temp -d "{\"warnHigh\":\"mucho\"}")" = 400 ]'
+: > "$WORK/hooks.log"
+api PATCH /telemetry/$TMID/metrics/temp -d '{"label":"Temperatura rack","warnHigh":28,"critHigh":30}' >/dev/null
+check "lectura crítica → estado crit y alerta tm_alert al webhook" 'tmpub "$TMPW" temp 35 && [ "$(tmval temp status)" = crit ] && wait_for "grep -q \"\\\"type\\\":\\\"tm_alert\\\"\" $WORK/hooks.log" && jq -r "select(.type==\"tm_alert\") | .text" "$WORK/hooks.log" | grep -q "Temperatura rack en crítico"'
+check "al normalizarse → tm_ok" 'tmpub "$TMPW" temp 22 && wait_for "grep -q \"\\\"type\\\":\\\"tm_ok\\\"\" $WORK/hooks.log" && [ "$(tmval temp status)" = ok ]'
+check "la serie trae el mínimo y el máximo del minuto" '[ "$(api GET "/telemetry/$TMID/series?keys=temp&range=1h" | jq ".series.temp.points[-1][3]")" = 35 ] && [ "$(scode admin GET "/telemetry/$TMID/series?keys=temp&range=3h")" = 400 ]'
+TMDC=$(api POST /dc/sensors -d "{\"machineId\":\"$TMID\",\"kind\":\"humedad\",\"name\":\"Hum\"}" | jq -r .id)
+check "la métrica alimenta el sensor del Datacenter con la misma clave" 'tmpub "$TMPW" datos "{\"hum\":58}" && [ "$(api GET /dc/sensors | jq -r ".[]|select(.id==\"$TMDC\")|.lastValue")" = 58 ]'
+check "borrar una métrica borra su historial" '[ "$(scode admin DELETE /telemetry/$TMID/metrics/ups.carga)" = 200 ] && [ "$(api GET /telemetry/$TMID | jq "[.metrics[].key] | index(\"ups.carga\")")" = null ]'
+TMPW2=$(api POST /telemetry/$TMID/credentials | jq -r .password)
+check "rotar la clave: la vieja deja de servir y la nueva entra" '! tmpub "$TMPW" temp 23 && tmpub "$TMPW2" temp 23 && [ "$(tmval temp value)" = 23 ]'
+api PATCH /telemetry/$TMID -d '{"enabled":false}' >/dev/null
+check "desactivar corta la telemetría y quita el visitante de los accesos" '! tmpub "$TMPW2" temp 24 && ! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
+check "el frpc de una máquina no puede publicar un servicio llamado como el del hub" 'api GET "/events?machine=$TMID" | jq -e "length > 0" >/dev/null && [ "$(curl -s -X POST -H "content-type: application/json" "http://127.0.0.1:19000/frp/handler?op=NewProxy" -d "{\"content\":{\"user\":{\"user\":\"_hub\"},\"proxy_name\":\"_hub.otro\",\"proxy_type\":\"tcp\"}}" | jq -r .reject)" = true ]'
+kill $TMPID 2>/dev/null; api DELETE /machines/$TMID >/dev/null
 
 echo "14. SNMP por túnel privado (UPS, impresora, switch, servidor; v2c y v3)"
 SNMPOK=0

@@ -285,7 +285,8 @@ function normalizeAccess(body, store) {
  *  - [[visitors]]: servicios privados de otras máquinas a los que esta máquina puede entrar
  *  - [[proxies]]:  equipos SNMP de su red local que el hub consulta (sudp, solo los visita el frpc del hub)
  */
-function accessToml(visitor, grants, snmp = []) {
+/** mqtt: { secretKey, bindPort } si la máquina tiene telemetría activa (visitante del broker del hub). */
+function accessToml(visitor, grants, snmp = [], mqtt = null) {
   const lines = [
     `# Accesos privados de ${visitor.name} (${visitor.id}) — generado por IIT Tunnel Hub ${new Date().toISOString()}`,
     `# Va en la misma carpeta que el frpc.toml de esta máquina, con el nombre ${accessFileName(visitor.id)}.`,
@@ -312,7 +313,19 @@ function accessToml(visitor, grants, snmp = []) {
       `localIP = ${q(d.host)}`,
       `localPort = ${d.port}`);
   }
-  if (!grants.length && !snmp.length) lines.push('', '# Esta máquina no tiene accesos a servicios privados ni equipos SNMP.');
+  if (mqtt) {
+    lines.push('',
+      `# Telemetría: broker MQTT del hub en 127.0.0.1:${mqtt.bindPort} de este equipo (usuario ${visitor.id} + su clave MQTT)`,
+      `[[visitors]]`,
+      `name = "iit-mqtt"`,
+      `type = "stcp"`,
+      `serverUser = "_hub"`,
+      `serverName = "mqtt"`,
+      `secretKey = ${q(mqtt.secretKey)}`,
+      `bindAddr = "127.0.0.1"`,
+      `bindPort = ${mqtt.bindPort}`);
+  }
+  if (!grants.length && !snmp.length && !mqtt) lines.push('', '# Esta máquina no tiene accesos a servicios privados ni equipos SNMP.');
   return lines.join('\n') + '\n';
 }
 

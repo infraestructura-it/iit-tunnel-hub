@@ -79,6 +79,9 @@ sudo systemctl start iit-hub iit-frps
 | 80/tcp, 443/tcp | Visitantes de servicios http / https |
 | 20000–20100/tcp | Servicios tcp (SSH, RDP, Modbus TCP…) |
 | 8080/tcp | Panel: **no lo abra a Internet** (ver abajo) |
+| 8883/tcp | Telemetría MQTT sobre TLS (solo si hay certificado del hub; opcional, ver [Telemetría](#telemetría-mqtt)) |
+
+El broker MQTT en texto plano (1883) escucha solo en `127.0.0.1`: no hay que abrirlo.
 
 ### Acceso al panel
 
@@ -343,6 +346,45 @@ Crea el contenedor `iit-guacd` (se inicia solo con Docker Desktop), y comprueba 
 - El certificado RDP del equipo no se valida (suele ser autofirmado): el túnel frp ya autentica a la máquina.
 - Si guacd no está corriendo, el panel lo dice al abrir la sesión (503).
 
+## Telemetría MQTT
+
+El hub trae su propio **broker MQTT 3.1.1** (sin dependencias) y una ventana **📈 Telemetría** en el menú lateral con las gráficas de lo que publica cada equipo.
+
+**Activar en un equipo:** 📈 Telemetría → elija el equipo → **Activar telemetría**. El hub crea el usuario MQTT `<id del equipo>` con una clave propia (se muestra **una sola vez**; se guarda solo su hash) y muestra los comandos para conectarlo.
+
+**Dos formas de conectarse:**
+
+| Camino | Dirección en el equipo | Cuándo |
+|---|---|---|
+| **Túnel privado** (recomendado) | `127.0.0.1:1883` | Equipos con frpc. El frpc del hub publica el broker como servicio privado `stcp` (`_hub.mqtt`) y el archivo de accesos del equipo trae el visitante `iit-mqtt`. Sin puertos públicos nuevos. Después de activar, aplique el archivo de accesos nuevo (script de accesos o reinstalar con código). |
+| **MQTT con TLS** | `<dominio del hub>:8883` | Equipos sin frpc. Usa el mismo certificado del panel (`HUB_TLS_CERT`/`HUB_TLS_KEY`); abra el 8883 en el firewall. |
+
+**Cliente para los equipos (Linux / Raspberry):** `clientes/iit-telemetria.py` (Python 3, sin dependencias), servido por el hub:
+
+```bash
+curl -fsSL https://<hub>/clientes/iit-telemetria.py -o iit-telemetria.py
+sudo python3 iit-telemetria.py instalar --usuario <id>                       # por el túnel; pide la clave
+sudo python3 iit-telemetria.py instalar --usuario <id> --tls --host <hub>    # directo por TLS
+python3 iit-telemetria.py publicar datos '{"temperatura": 24.5, "puerta": 1}'
+```
+
+Queda como servicio `iit-telemetria` (systemd) y publica cada 30 s CPU, carga, memoria, disco, temperatura y tiempo encendido. `EXTRA=<comando>` en `/etc/iit-telemetria.conf` agrega lo que ese comando imprima como JSON (sensores, Modbus, una UPS…). Cualquier otro cliente MQTT 3.1.1 sirve (mosquitto_pub, Node-RED, ESP32 con PubSubClient…).
+
+**Topics y nombres:** todo vive bajo `iit/<id>/…`; un equipo no puede publicar ni suscribirse fuera de su prefijo.
+- JSON con varias métricas: `iit/pi/datos` ← `{"temp": 24.5, "red": {"rx": 120}}` → `temp`, `red.rx`.
+- Un valor por topic: `iit/pi/temp` ← `24.5` → `temp`. Se aceptan números, `true/false` y `on/off`.
+- La ruta forma el prefijo: `iit/pi/ups` ← `{"carga": 50}` → `ups.carga` (los finales `datos`/`data`/`telemetria` no se agregan).
+
+**Gráficas, umbrales y alertas:** cada métrica aparece sola la primera vez que llega (máx. 64 por equipo), con una unidad sugerida por su nombre. Historial por minuto (promedio, mínimo y máximo) durante 31 días; rangos de 1 h a 30 días. En cada métrica se pueden poner nombre, unidad, umbrales de aviso y crítico (alerta `tm_alert` al pasar a crítico y `tm_ok` al normalizarse, por los canales de Alertas) y ocultarla del portal de clientes.
+
+**Datacenter:** si la clave de la métrica coincide con la de un sensor del Datacenter de ese equipo (`temp_rack` → `temp-rack`), también lo alimenta (una lectura por minuto).
+
+**Permisos:** activar, rotar, desactivar y editar métricas es del personal (admin y técnicos, sobre sus clientes); el usuario de cliente ve las gráficas de sus equipos.
+
+Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1), `MQTT_TLS_PORT` (8883), `MQTT_TLS_HOST` (0.0.0.0), `MQTT_TUNNEL_PORT` (1883: puerto local que abre el visitante en cada equipo).
+
+Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Recibe QoS 0, 1 y 2; entrega a suscriptores con QoS 0. Sin sesiones persistentes ni mensajes retenidos. 10 conexiones y 50 mensajes por segundo por equipo; paquetes de hasta 256 KB.
+
 ## Monitoreo SNMP (UPS, switches, impresoras, servidores)
 
 El hub consulta por SNMP los equipos de la **red local de cada sede** sin abrir puertos ni instalar nada nuevo: el frpc que ya está en la sede (Raspberry, PC) publica el UDP 161 de cada equipo como servicio privado `sudp`, y el **frpc interno del hub** (usuario `_hub`, token solo en memoria) es el único visitante permitido.
@@ -438,6 +480,12 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | GET / POST | `/api/users` | Usuarios (admin). POST `{username, name, role, clients[] \| client, password?}`; sin `password` devuelve `tempPassword` |
 | PATCH / DELETE | `/api/users/:id` | `name`, `role`, `clients`, `client`, `enabled`, `resetPassword`, `resetTotp` (admin) |
 | GET / POST | `/api/clients` | Clientes visibles · crear (admin) |
+| GET | `/api/telemetry` | Equipos visibles con su telemetría: estado MQTT, métricas y último valor |
+| GET | `/api/telemetry/status` | Broker: listeners, sesiones, contadores y si el túnel `_hub.mqtt` está configurado (admin) |
+| GET | `/api/telemetry/:id` · `/api/telemetry/:id/series?keys=a,b&range=24h` | Detalle del equipo · series `[ts, prom, mín, máx]` (`range`: 1h, 6h, 12h, 24h, 48h, 7d, 30d; máx. 8 métricas) |
+| POST | `/api/telemetry/:id/credentials` | Activa la telemetría o rota la clave MQTT; devuelve `password` una sola vez |
+| PATCH | `/api/telemetry/:id` | `{enabled:false}`: desactiva y cierra sus conexiones MQTT |
+| PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position}` · borrar la métrica y su historial |
 | PATCH / DELETE | `/api/clients/:id` | `{name?, groupId?}`: renombrar (actualiza sus máquinas) y/o mover de grupo (`null` = sin grupo) · eliminar si no tiene máquinas (admin). POST también acepta `groupId` |
 | GET / POST | `/api/groups` | Grupos (admin: todos con conteo de clientes y máquinas; técnico y cliente: los de sus clientes) · crear `{name, color?, position?}` (admin) |
 | PATCH / DELETE | `/api/groups/:id` | `{name?, color?, position?}` (color `#RRGGBB`) · eliminar: sus clientes quedan sin grupo (admin) |
@@ -515,6 +563,7 @@ Campos de un servicio: `name` (a-z, 0-9, guiones), `type` (`http`, `https`, `tcp
 | **NewProxy** | Que el servicio exista para esa máquina con el mismo tipo, subdominio o puerto. No se aceptan `customDomains`. En servicios privados reemplaza la clave y `allowUsers` por los del hub |
 | **NewUserConn** | En cada visitante tcp/https: que la máquina siga habilitada (corte inmediato) |
 | **NewWorkConn** | En cada conexión de trabajo (cubre el tipo http) |
+| **NewProxy del hub** | El frpc interno (`_hub`) solo puede publicar `_hub.mqtt` (stcp); el hub fija su clave. Cualquier máquina habilitada puede visitarlo, pero para entrar al broker necesita su propia clave MQTT |
 | **Ping** (cada 15 s) | Si la máquina fue deshabilitada o eliminada, frpc cierra la sesión y ya no puede volver a entrar. También se rechaza una vez para que se reconecte y aplique cambios de accesos |
 
 Si el hub no responde, frps rechaza: el sistema falla cerrado. Por eso, al reiniciar o actualizar el hub, las máquinas se desconectan unos segundos y vuelven a entrar solas cuando el hub regresa.
@@ -526,7 +575,7 @@ node --test test/unidad/*.test.js   # unitarias (rápidas, sin red)
 ./test/e2e.sh                       # punta a punta (también corre las unitarias)
 ```
 
-Levanta frps, el hub y frpc reales en localhost y verifica 326 casos: registro, tráfico http/tcp/https por SNI, certificado presentado por la máquina, rechazo de tokens falsos y de servicios no registrados, deshabilitar y eliminar, rotación de token, generación de instaladores, la instalación con código (arranque real, canje único, revocación, token anterior anulado, límite por IP), las sesiones remotas en el navegador (VNC y SSH reales por el túnel privado, RDP con guacd simulado, pantalla por WebRTC directo con el agente real, ticket de un uso, origen, permisos, huella) y alertas (caída, recuperación, cortes breves, servidor caído) y la IA con simuladores de la API de Claude y de Telegram: consultas HTTP y comandos SSH reales por el túnel, aprobaciones, rechazos, límites del alcance, secretos que nunca llegan a la IA y el bot; y los servicios privados: visitante autorizado entra, otra máquina con la clave no, frps no abre puertos, revocar y rotar cortan el acceso, y la migración de bases anteriores; una máquina conectada por WebSocket (como detrás de Cloudflare Tunnel) entra, publica y es expulsada al eliminarla; y los usuarios y grupos: primer administrador, técnico limitado a sus clientes (también en la IA) y a los grupos de esos clientes, cliente de solo lectura, cambio obligatorio de contraseña, 2FA con código de un solo uso, bloqueo por intentos, CSRF, cierre de sesión y auditoría; respaldos (al arrancar, manual, sin sesiones, descarga, retención, fallo con alerta, CLI de verificación y restauración, cifrado) y la página de estado (incluido el aviso de guacd caído con servicios RDP); y SNMP con agentes reales (Net-SNMP v2c y v3 SHA-256/AES y MD5/DES) y simulados (UPS, APC, impresora, switch) por el túnel: detección, alertas y normalización, interfaz vigilada, otra máquina con la clave rechazada, usuario interno del hub protegido, cambio de IP y permisos.
+Levanta frps, el hub y frpc reales en localhost y verifica 344 casos: registro, tráfico http/tcp/https por SNI, certificado presentado por la máquina, rechazo de tokens falsos y de servicios no registrados, deshabilitar y eliminar, rotación de token, generación de instaladores, la instalación con código (arranque real, canje único, revocación, token anterior anulado, límite por IP), las sesiones remotas en el navegador (VNC y SSH reales por el túnel privado, RDP con guacd simulado, pantalla por WebRTC directo con el agente real, ticket de un uso, origen, permisos, huella) y alertas (caída, recuperación, cortes breves, servidor caído) y la IA con simuladores de la API de Claude y de Telegram: consultas HTTP y comandos SSH reales por el túnel, aprobaciones, rechazos, límites del alcance, secretos que nunca llegan a la IA y el bot; y los servicios privados: visitante autorizado entra, otra máquina con la clave no, frps no abre puertos, revocar y rotar cortan el acceso, y la migración de bases anteriores; una máquina conectada por WebSocket (como detrás de Cloudflare Tunnel) entra, publica y es expulsada al eliminarla; y los usuarios y grupos: primer administrador, técnico limitado a sus clientes (también en la IA) y a los grupos de esos clientes, cliente de solo lectura, cambio obligatorio de contraseña, 2FA con código de un solo uso, bloqueo por intentos, CSRF, cierre de sesión y auditoría; respaldos (al arrancar, manual, sin sesiones, descarga, retención, fallo con alerta, CLI de verificación y restauración, cifrado) y la página de estado (incluido el aviso de guacd caído con servicios RDP); la telemetría MQTT (broker del hub por el túnel privado real, clave por equipo, rotación y desactivación, métricas desde JSON y por topic, umbrales con alerta, series y puente al Datacenter) y SNMP con agentes reales (Net-SNMP v2c y v3 SHA-256/AES y MD5/DES) y simulados (UPS, APC, impresora, switch) por el túnel: detección, alertas y normalización, interfaz vigilada, otra máquina con la clave rechazada, usuario interno del hub protegido, cambio de IP y permisos.
 
 ## Límites conocidos
 

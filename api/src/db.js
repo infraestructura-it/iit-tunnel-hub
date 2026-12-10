@@ -238,6 +238,40 @@ ${SERVICES_TABLE('services')}
       enabled      INTEGER NOT NULL DEFAULT 1,
       created_at   INTEGER NOT NULL
     );
+
+    -- Telemetría por MQTT (v2.1): credencial MQTT de cada equipo (solo el hash de la clave)
+    CREATE TABLE IF NOT EXISTS tm_devices (
+      machine_id   TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+      secret_hash  TEXT NOT NULL,
+      enabled      INTEGER NOT NULL DEFAULT 1,
+      created_at   INTEGER NOT NULL,
+      rotated_at   INTEGER NOT NULL,
+      last_seen    INTEGER
+    );
+    -- Métricas detectadas en lo que publica cada equipo (clave derivada del topic y del JSON)
+    CREATE TABLE IF NOT EXISTS tm_metrics (
+      machine_id  TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+      key         TEXT NOT NULL,
+      label       TEXT NOT NULL DEFAULT '',
+      unit        TEXT NOT NULL DEFAULT '',
+      topic       TEXT NOT NULL DEFAULT '',
+      warn_low REAL, warn_high REAL, crit_low REAL, crit_high REAL,
+      status      TEXT NOT NULL DEFAULT 'ok',      -- ok | warn | crit
+      hidden      INTEGER NOT NULL DEFAULT 0,
+      position    INTEGER NOT NULL DEFAULT 0,
+      first_ts    INTEGER NOT NULL,
+      last_ts     INTEGER,
+      last_value  REAL,
+      PRIMARY KEY (machine_id, key)
+    );
+    -- Historial agregado por minuto (promedio, mínimo, máximo y cantidad de lecturas)
+    CREATE TABLE IF NOT EXISTS tm_samples (
+      machine_id  TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+      key         TEXT NOT NULL,
+      ts          INTEGER NOT NULL,
+      avg REAL NOT NULL, min REAL NOT NULL, max REAL NOT NULL, n INTEGER NOT NULL,
+      PRIMARY KEY (machine_id, key, ts)
+    ) WITHOUT ROWID;
   `);
   migrate(db);
   db.exec(`
@@ -666,6 +700,57 @@ class Store {
         s.warnLow ?? null, s.warnHigh ?? null, s.critLow ?? null, s.critHigh ?? null, t);
     return this.getDcSensor(s.id);
   }
+  // ---------- telemetría MQTT ----------
+  getTmDevice(machineId) { return this.db.prepare('SELECT * FROM tm_devices WHERE machine_id = ?').get(String(machineId)) || null; }
+  listTmDevices() { return this.db.prepare('SELECT * FROM tm_devices').all(); }
+  setTmSecret(machineId, hash) {
+    const t = now();
+    this.db.prepare(`INSERT INTO tm_devices (machine_id, secret_hash, enabled, created_at, rotated_at) VALUES (?, ?, 1, ?, ?)
+      ON CONFLICT(machine_id) DO UPDATE SET secret_hash = excluded.secret_hash, enabled = 1, rotated_at = excluded.rotated_at`).run(machineId, hash, t, t);
+    return this.getTmDevice(machineId);
+  }
+  setTmEnabled(machineId, enabled) { this.db.prepare('UPDATE tm_devices SET enabled = ? WHERE machine_id = ?').run(enabled ? 1 : 0, machineId); return this.getTmDevice(machineId); }
+  touchTmDevice(machineId, ts) { this.db.prepare('UPDATE tm_devices SET last_seen = ? WHERE machine_id = ?').run(ts, machineId); }
+  listTmMetrics(machineId) {
+    return machineId === undefined
+      ? this.db.prepare('SELECT * FROM tm_metrics ORDER BY machine_id, position, key').all()
+      : this.db.prepare('SELECT * FROM tm_metrics WHERE machine_id = ? ORDER BY position, key').all(String(machineId));
+  }
+  getTmMetric(machineId, key) { return this.db.prepare('SELECT * FROM tm_metrics WHERE machine_id = ? AND key = ?').get(String(machineId), String(key)) || null; }
+  countTmMetrics(machineId) { return this.db.prepare('SELECT COUNT(*) AS n FROM tm_metrics WHERE machine_id = ?').get(String(machineId)).n; }
+  createTmMetric({ machineId, key, label, unit, topic, ts }) {
+    const pos = this.db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM tm_metrics WHERE machine_id = ?').get(machineId).p;
+    this.db.prepare(`INSERT OR IGNORE INTO tm_metrics (machine_id, key, label, unit, topic, position, first_ts) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(machineId, key, label, unit, topic, pos, ts);
+    return this.getTmMetric(machineId, key);
+  }
+  updateTmMetric(machineId, key, fields) {
+    const cols = ['label', 'unit', 'topic', 'warn_low', 'warn_high', 'crit_low', 'crit_high', 'status', 'hidden', 'position', 'last_ts', 'last_value'];
+    const sets = []; const values = [];
+    for (const k of cols) if (fields[k] !== undefined) { sets.push(`${k} = ?`); values.push(fields[k]); }
+    if (sets.length) this.db.prepare(`UPDATE tm_metrics SET ${sets.join(', ')} WHERE machine_id = ? AND key = ?`).run(...values, machineId, key);
+    return this.getTmMetric(machineId, key);
+  }
+  deleteTmMetric(machineId, key) {
+    let ok = false;
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM tm_samples WHERE machine_id = ? AND key = ?').run(machineId, key);
+      ok = this.db.prepare('DELETE FROM tm_metrics WHERE machine_id = ? AND key = ?').run(machineId, key).changes > 0;
+    });
+    return ok;
+  }
+  /** Guarda (o completa) el resumen de un minuto: combina con lo ya guardado para ese minuto. */
+  putTmSample(machineId, key, ts, { sum, n, min, max }) {
+    const prev = this.db.prepare('SELECT avg, min, max, n FROM tm_samples WHERE machine_id = ? AND key = ? AND ts = ?').get(machineId, key, ts);
+    if (prev) { sum += prev.avg * prev.n; n += prev.n; min = Math.min(min, prev.min); max = Math.max(max, prev.max); }
+    this.db.prepare('INSERT OR REPLACE INTO tm_samples (machine_id, key, ts, avg, min, max, n) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(machineId, key, ts, sum / n, min, max, n);
+  }
+  tmSamples(machineId, key, from, to) {
+    return this.db.prepare('SELECT ts, avg, min, max, n FROM tm_samples WHERE machine_id = ? AND key = ? AND ts >= ? AND ts <= ? ORDER BY ts').all(machineId, key, from, to);
+  }
+  pruneTmSamples(olderThan) { return this.db.prepare('DELETE FROM tm_samples WHERE ts < ?').run(olderThan).changes; }
+
   getDcSensor(id) { return this.db.prepare('SELECT * FROM dc_sensors WHERE id = ?').get(id) || null; }
   getDcSensorByKey(machineId, key) { return this.db.prepare('SELECT * FROM dc_sensors WHERE machine_id IS ? AND key = ?').get(machineId ?? null, key) || null; }
   listDcSensors() { return this.db.prepare('SELECT * FROM dc_sensors ORDER BY machine_id, kind, name').all(); }
