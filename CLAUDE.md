@@ -48,12 +48,16 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/src/snmp-profiles.js` | Perfiles (ups, ups-apc, network, printer, host, generic): detección, lectura, metadatos y reglas de alerta |
 | `api/src/snmp-monitor.js` | Sondeo, historial (~5 min, 30 días), alertas con gracia y normalización, explorador |
 | `api/src/snmp-devices.js` | Validación de equipos y vistas sin secretos |
-| `api/src/hubfrpc.js` | frpc interno del hub (usuario `_hub`): visitante sudp en 127.0.0.1, recarga por API de admin |
+| `api/src/hubfrpc.js` | frpc interno del hub (usuario `_hub`): visitante sudp en 127.0.0.1, publica el broker MQTT (stcp `mqtt`), recarga por API de admin |
 | `api/public/snmp.js` | Panel: equipos SNMP por sede, ficha con gráficas SVG, formulario, explorador |
 | `test/snmp/*.snmprec` | Equipos simulados para snmpsim (comunidad = nombre del archivo) |
+| `api/src/mqtt.js` | Broker MQTT 3.1.1 sin dependencias (127.0.0.1 + TLS): códec, autenticación por equipo, ACL `iit/<id>/`, límites |
+| `api/src/telemetry.js` | Telemetría: parseo de topics/JSON, métricas, historial por minuto, umbrales y alertas, puente al Datacenter, series |
+| `api/public/telemetria.html`, `telemetria.js`, `telemetria.css` | Ventana Telemetría: equipos por Grupo › Cliente, tarjetas con mini gráfica, gráfica grande con banda mín–máx y umbrales, activar/rotar clave |
+| `api/public/clientes/iit-telemetria.py` | Cliente de telemetría para Linux/Raspberry (instala servicio systemd, publica métricas del sistema y valores propios) |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
-| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`), migraciones y consultas |
+| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`), migraciones y consultas |
 | `api/src/alerts.js` | Monitor de estado (cada `ALERT_CHECK_SECONDS`) y envío de alertas por Telegram y webhooks; configuración en la tabla `settings` |
 | `api/src/ai.js` | Agente Claude: herramientas, bucle tool_use, conversaciones, aprobaciones, diagnóstico de alertas, uso |
 | `api/src/ai-scope.js` | Alcance de IA por máquina: validación, vistas sin secretos, ejecución HTTP por frps y SSH con clave del hub |
@@ -91,7 +95,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (326 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (344 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -194,6 +198,19 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Eventos: `grupo_creado`, `grupo_renombrado`, `grupo_eliminado`, `cliente_grupo`.
 - Versión del hub: `VERSION` en `server.js` (2.0.x), también en `/api/summary` y `/api/health`; el panel la muestra en la barra lateral.
 - Cambio de contraseña obligatorio: mientras `mustChangePassword`, `refresh()` no consulta (el servidor responde 403 a todo) y `openAccount(true)` no reinicia el formulario si ya está abierto; antes, la actualización cada 5 s borraba lo que la persona escribía.
+
+## Telemetría MQTT (v2.1): reglas (no romper)
+
+- Broker propio `api/src/mqtt.js` (MQTT 3.1.1/3.1, sin dependencias). Texto plano **solo en 127.0.0.1** (`MQTT_PORT`, 1883); TLS hacia afuera (`MQTT_TLS_PORT`, 8883) solo si hay `HUB_TLS_CERT`/`HUB_TLS_KEY`. MQTT 5 ⇒ CONNACK 1.
+- Autenticación: usuario = id de la máquina, contraseña = clave MQTT del equipo (`tm_devices.secret_hash`, SHA-256 como el token; se muestra una vez en `POST /api/telemetry/:id/credentials`). Sin usuario/clave ⇒ rc 5. Máquina deshabilitada o telemetría desactivada ⇒ no entra. Rotar o desactivar cierra sus conexiones.
+- ACL fija: publicar y suscribirse solo bajo `iit/<id>/` (`allowedTopic`); fuera de eso se confirma el QoS pero se descarta y se cuenta (evento `mqtt_topic_denegado`, deduplicado 1 h). Reenvío solo entre sesiones de la misma máquina. Límites: 10 conexiones y 50 msg/s por máquina, 256 KB por paquete, CONNECT en 10 s, keepalive × 1,5.
+- Túnel: el frpc del hub publica **un único** proxy `stcp` `mqtt` (`HubFrpc` opción `proxies`). `NewProxy` de `_hub` solo acepta `_hub.mqtt` tipo stcp y fija `sk = settings.mqtt_tunnel.sk` y `allow_users = ['*']` (el broker exige la clave por equipo). Cualquier otro proxy de `_hub` se rechaza.
+- `accessToml(visitor, grants, snmp, mqtt)`: el visitante `iit-mqtt` (`serverUser "_hub"`, `serverName "mqtt"`, `bindPort MQTT_TUNNEL_PORT`) va solo si la máquina tiene telemetría activa (`mqttFor` en `server.js`, en los 4 lugares que generan accesos: instalador, `accesos.toml`, scripts de accesos y canje de código).
+- `telemetry.js`: `parseMessage` (JSON aplanado hasta 3 niveles con `.`; un valor por topic; la ruta forma el prefijo; los finales `datos/data/telemetria/telemetry` no cuentan; claves `KEY_RE`), máx. 64 métricas por equipo (evento `telemetria_limite`), unidad sugerida (`guessUnit`). Historial por minuto (`tm_samples` WITHOUT ROWID: avg/min/max/n) con el minuto en curso en memoria; `flush` cada 15 s; retención 31 días; series reducidas a ≤360 puntos.
+- Umbrales por métrica (mismo criterio que Datacenter) ⇒ `tm_alert` al entrar en crítico y `tm_ok` al salir (por `monitor.notify`). Puente al Datacenter: misma clave con `DC.slug`, solo sensores numéricos, máx. una lectura por minuto.
+- Permisos: `GET /api/telemetry*` es `any` con visibilidad por cliente (el cliente no ve métricas ocultas ni datos de conexión); activar/rotar/desactivar/editar es staff + `mustMachine` write. `/api/telemetry/status` es admin y va declarada antes de `/:id`.
+- Cliente de los equipos: `api/public/clientes/iit-telemetria.py` (Python 3 sin dependencias; `instalar` crea `/etc/iit-telemetria.conf` 600 y el servicio systemd `iit-telemetria`). Cliente Windows: pendiente.
+- Ventana `telemetria.html` (ítem 📈 del menú, abre en pestaña nueva como Datacenter).
 
 ## Usuarios y permisos: reglas (no romper)
 

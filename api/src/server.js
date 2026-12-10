@@ -35,8 +35,10 @@ const MAIL = require('./mailer');
 const INC = require('./incidents');
 const { CitaService, view: citaView, callView, phase: citaPhase } = require('./citas');
 const DC = require('./datacenter');
+const TM = require('./telemetry');
+const { MqttBroker } = require('./mqtt');
 
-const VERSION = '2.0.2';
+const VERSION = '2.1.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -229,7 +231,10 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null } = extra;
+  /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
+  const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
+    ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
   const routes = [];
   /**
    * perm: 'public' (sin sesión) · 'session' (cualquier usuario, incluso con cambio de contraseña pendiente)
@@ -471,7 +476,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const snmp = store.snmpOf(m.id);
     // El agente va en Windows (pantalla propia) y en Linux con VNC (puente directo)
     const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || services.some((x) => browserKind(x) === 'vnc') };
-    return [200, P.build(m, services, config.frps, body.token, serverAddr, grants.length || snmp.length ? M.accessToml(m, grants, snmp) : '', agentOpts), {
+    return [200, P.build(m, services, config.frps, body.token, serverAddr, grants.length || snmp.length || mqttFor(m) ? M.accessToml(m, grants, snmp, mqttFor(m)) : '', agentOpts), {
       'content-type': P.type,
       'content-disposition': `attachment; filename="instalar-${m.id}.${P.ext}"`,
     }];
@@ -659,7 +664,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
   // Archivo de accesos de una máquina visitante (no lleva el token de la máquina)
   route('GET', '/api/machines/:id/accesos.toml', async (_req, p, ctx) => {
     const m = mustMachine(p.id, ctx);
-    return [200, M.accessToml(m, store.accessOfVisitor(m.id), store.snmpOf(m.id)), {
+    return [200, M.accessToml(m, store.accessOfVisitor(m.id), store.snmpOf(m.id), mqttFor(m)), {
       'content-type': 'application/toml; charset=utf-8',
       'content-disposition': `attachment; filename="${M.accessFileName(m.id)}"`,
     }];
@@ -672,7 +677,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const grants = store.accessOfVisitor(m.id);
     const snmp = store.snmpOf(m.id);
     store.event(m.id, 'accesos_descargados', `${p.platform} · ${grants.length} acceso${grants.length === 1 ? '' : 's'}${snmp.length ? ` · ${snmp.length} SNMP` : ''}`, 0);
-    return [200, P.build(m, grants, M.accessToml(m, grants, snmp), snmp), {
+    return [200, P.build(m, grants, M.accessToml(m, grants, snmp, mqttFor(m)), snmp), {
       'content-type': P.type,
       'content-disposition': `attachment; filename="accesos-${m.id}.${P.ext}"`,
     }];
@@ -1084,6 +1089,136 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
 
   // ---------- Datacenter (sensores, energía, cámaras) ----------
   const dcVisibleRow = (ctx, row, vis) => ctx.clientIds === null || (!!row.machine_id && (vis || visibleIds(ctx)).has(row.machine_id));
+
+  // ---------- telemetría MQTT (v2.1): broker propio + métricas con historial ----------
+  const mustTelemetry = () => { if (!telemetry) throw new M.HttpError(503, 'la telemetría MQTT está deshabilitada (MQTT_ENABLED=0)'); };
+  const tlsListener = () => broker?.listeners.find((l) => l.kind === 'tls') || null;
+  const tmConnection = (m) => {
+    let host = '';
+    try { host = new URL(config.hubPublicUrl).hostname; } catch {}
+    const tl = tlsListener();
+    return {
+      username: m.id,
+      topicBase: `iit/${m.id}/`,
+      tunnel: { host: '127.0.0.1', port: config.mqtt.tunnelPort },
+      tls: tl ? { host: host || null, port: tl.port } : null,
+    };
+  };
+  const deviceView = (m, ctx) => {
+    const d = store.getTmDevice(m.id);
+    let metrics = telemetry.metrics(m.id);
+    const conns = broker ? broker.connected(m.id) : [];
+    const v = {
+      machineId: m.id, name: m.name, client: m.client, clientId: m.client_id, machineEnabled: !!m.enabled,
+      configured: !!d, enabled: !!d?.enabled, online: conns.length > 0, lastSeen: telemetry.lastSeen(m.id),
+    };
+    if (ctx.role === 'cliente') return { ...v, metrics: metrics.filter((x) => !x.hidden) };
+    return { ...v, metrics, connections: conns, rotatedAt: d?.rotated_at ?? null, connection: tmConnection(m) };
+  };
+  const numOrNull = (v, field) => {
+    if (v === null || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw M.bad(`${field} debe ser un número o vacío`);
+    return n;
+  };
+
+  // Lista para la ventana de Telemetría: el personal ve todas sus máquinas (para activar); el cliente, solo las que tienen datos
+  route('GET', '/api/telemetry', async (_req, _p, ctx) => {
+    mustTelemetry();
+    const list = visibleMachines(ctx).map((m) => deviceView(m, ctx));
+    return [200, ctx.role === 'cliente' ? list.filter((d) => d.metrics.length) : list];
+  }, 'any');
+
+  route('GET', '/api/telemetry/status', async () => {
+    mustTelemetry();
+    return [200, {
+      enabled: true,
+      listeners: (broker?.listeners || []).map((l) => ({ kind: l.kind, host: l.host, port: l.port })),
+      sessions: broker ? broker.sessions.size : 0, stats: { ...(broker?.stats || {}), ...telemetry.stats },
+      tunnel: hub ? (hub.status().proxies || []).includes('mqtt') : false,
+    }];
+  }, 'admin');
+
+  route('GET', '/api/telemetry/:id', async (_req, p, ctx) => {
+    mustTelemetry();
+    return [200, deviceView(mustMachine(p.id, ctx, { write: false }), ctx)];
+  }, 'any');
+
+  // Series: ?keys=temp,hum&range=24h (máx. 8 métricas)
+  route('GET', '/api/telemetry/:id/series', async (req, p, ctx) => {
+    mustTelemetry();
+    const m = mustMachine(p.id, ctx, { write: false });
+    const q = new URL(req.url, 'http://x').searchParams;
+    const range = TM.RANGES[q.get('range') || '24h'];
+    if (!range) throw M.bad(`range debe ser uno de: ${Object.keys(TM.RANGES).join(', ')}`);
+    const known = new Map(store.listTmMetrics(m.id).map((x) => [x.key, x]));
+    const keys = String(q.get('keys') || '').split(',').map((k) => k.trim()).filter((k) => known.has(k)).slice(0, 8);
+    const out = {};
+    for (const k of keys) {
+      if (ctx.role === 'cliente' && known.get(k).hidden) continue;
+      out[k] = telemetry.series(m.id, k, range);
+    }
+    return [200, { range: q.get('range') || '24h', series: out }];
+  }, 'any');
+
+  // Activa la telemetría del equipo o rota su clave MQTT: la clave se muestra una sola vez
+  route('POST', '/api/telemetry/:id/credentials', async (_req, p, ctx) => {
+    mustTelemetry();
+    const m = mustMachine(p.id, ctx);
+    const had = store.getTmDevice(m.id);
+    const password = telemetry.rotateSecret(m.id);
+    store.event(m.id, had ? 'telemetria_clave_rotada' : 'telemetria_activada', had ? 'clave MQTT nueva: la anterior dejó de servir' : `usuario MQTT ${m.id}`, 0);
+    return [200, { ...deviceView(m, ctx), password, accessUpdateNeeded: !had || !had.enabled }];
+  });
+
+  route('PATCH', '/api/telemetry/:id', async (req, p, ctx) => {
+    mustTelemetry();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    if (body.enabled !== false) throw M.bad('use enabled:false para desactivar; para activar genere la clave (POST …/credentials)');
+    if (!store.getTmDevice(m.id)) throw new M.HttpError(404, 'esta máquina no tiene telemetría');
+    telemetry.disable(m.id);
+    store.event(m.id, 'telemetria_desactivada', 'se cerraron sus conexiones MQTT', 0);
+    return [200, deviceView(m, ctx)];
+  });
+
+  route('PATCH', '/api/telemetry/:id/metrics/:key', async (req, p, ctx) => {
+    mustTelemetry();
+    const m = mustMachine(p.id, ctx);
+    const key = decodeURIComponent(p.key);
+    const cur = store.getTmMetric(m.id, key);
+    if (!cur) throw new M.HttpError(404, `no existe la métrica "${key}"`);
+    const b = await readJson(req);
+    const f = {};
+    if (b.label !== undefined) f.label = String(b.label || '').trim().slice(0, 60);
+    if (b.unit !== undefined) f.unit = String(b.unit || '').trim().slice(0, 12);
+    for (const [k, col] of [['warnLow', 'warn_low'], ['warnHigh', 'warn_high'], ['critLow', 'crit_low'], ['critHigh', 'crit_high']]) {
+      if (b[k] !== undefined) f[col] = numOrNull(b[k], k);
+    }
+    if (b.hidden !== undefined) f.hidden = b.hidden ? 1 : 0;
+    if (b.position !== undefined) {
+      const pos = Number(b.position);
+      if (!Number.isInteger(pos) || pos < 0) throw M.bad('position debe ser un entero ≥ 0');
+      f.position = pos;
+    }
+    const merged = { ...cur, ...f };
+    if (merged.warn_low != null && merged.warn_high != null && merged.warn_low >= merged.warn_high) throw M.bad('el aviso mínimo debe ser menor que el aviso máximo');
+    if (merged.crit_low != null && merged.crit_high != null && merged.crit_low >= merged.crit_high) throw M.bad('el crítico mínimo debe ser menor que el crítico máximo');
+    // Al cambiar umbrales se recalcula el estado con el último valor
+    if (['warn_low', 'warn_high', 'crit_low', 'crit_high'].some((k) => k in f) && merged.last_value != null) f.status = TM.statusOf(merged, merged.last_value);
+    store.updateTmMetric(m.id, key, f);
+    store.event(m.id, 'metrica_cambiada', key, 0);
+    return [200, telemetry.metrics(m.id).find((x) => x.key === key)];
+  });
+
+  route('DELETE', '/api/telemetry/:id/metrics/:key', async (_req, p, ctx) => {
+    mustTelemetry();
+    const m = mustMachine(p.id, ctx);
+    const key = decodeURIComponent(p.key);
+    if (!telemetry.deleteMetric(m.id, key)) throw new M.HttpError(404, `no existe la métrica "${key}"`);
+    store.event(m.id, 'metrica_eliminada', key, 0);
+    return [200, { deleted: key }];
+  });
 
   // Ingesta: los sensores ENVÍAN sus lecturas con el token de la máquina (push).
   route('POST', '/api/dc/ingest', async (req) => {
@@ -1737,7 +1872,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const snmpDevs = store.snmpOf(m.id);
     const svcsNow = store.servicesOf(m.id);
     const agentOpts = { hubUrl: E.baseUrl(req, config), agent: platform === 'windows' || svcsNow.some((x) => browserKind(x) === 'vnc') };
-    const text = P.build(m, svcsNow, config.frps, token, e.server_addr, grants.length || snmpDevs.length ? M.accessToml(m, grants, snmpDevs) : '', agentOpts);
+    const text = P.build(m, svcsNow, config.frps, token, e.server_addr, grants.length || snmpDevs.length || mqttFor(m) ? M.accessToml(m, grants, snmpDevs, mqttFor(m)) : '', agentOpts);
     return [200, text, { 'content-type': 'text/plain; charset=utf-8' }];
   }, 'public');
 
@@ -1812,8 +1947,24 @@ function main() {
   const remote = new RemoteService({ store, config, frps });
   const citas = new CitaService({ store, config });
   agentInfo = (id) => remote.agentInfo(id);
+  // Telemetría MQTT (v2.1): broker propio y métricas con historial
+  let telemetry = null;
+  let broker = null;
+  if (config.mqtt.enabled) {
+    telemetry = new TM.TelemetryService({ store, config, notify: (a) => monitor.notify(a) });
+    broker = new MqttBroker({
+      authenticate: (u, pw) => telemetry.authenticate(u, pw),
+      onPublish: (sess, msg) => telemetry.onPublish(sess, msg),
+    });
+    telemetry.broker = broker;
+    broker.on('connect', (s) => store.event(s.user, 'mqtt_conectado', `${s.transport === 'tls' ? 'TLS' : 'túnel'} · ${s.clientId}`, 600));
+    broker.on('reject', (s, why, user) => { if (user && store.getMachine(user)) store.event(user, 'mqtt_rechazado', `${why} · ${s.remote}`, 600); });
+    broker.on('denied', (s, topic) => store.event(s.user, 'mqtt_topic_denegado', `${String(topic).slice(0, 120)} (solo se permite iit/${s.user}/…)`, 3600));
+  }
   const hubFrpc = new HubFrpc({
     config, root: path.join(__dirname, '..', '..'),
+    // El broker MQTT del hub se ofrece a los equipos por el túnel privado (stcp "mqtt")
+    proxies: () => (broker ? [{ name: 'mqtt', type: 'stcp', localPort: config.mqtt.port, secretKey: telemetry.tunnelSecret() }] : []),
     visitors: () => [
       ...store.listSnmp().filter((d) => d.enabled).map((d) => ({
         name: `snmp-${d.id}`, type: 'sudp', serverUser: d.machine_id, serverName: M.snmpProxyName(d), secretKey: d.secret, bindPort: d.bind_port,
@@ -1821,7 +1972,7 @@ function main() {
       ...remote.visitors(),
     ],
   });
-  const plugin = createPluginHandler(store, frps, { hub: hubFrpc });
+  const plugin = createPluginHandler(store, frps, { hub: hubFrpc, mqttTunnel: () => (telemetry ? telemetry.tunnelSecret() : null) });
   // Una sola vez: los SSH/VNC ya publicados deben volver a registrarse para admitir al hub como visitante
   if (!store.getSetting('remoto_hub_visitante')) {
     for (const id of new Set(store.listServices().filter(browserKind).map((s) => s.machine_id))) plugin.requestReload(id);
@@ -1841,7 +1992,7 @@ function main() {
     notify: (alert) => monitor.notify(alert),
   });
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
@@ -1937,6 +2088,17 @@ function main() {
       console.error(`HTTPS deshabilitado: no pude leer el certificado o la clave (${e.message})`);
     }
   }
+  if (broker) {
+    broker.listen({ port: config.mqtt.port, host: '127.0.0.1' })
+      .then((p) => console.log(`MQTT en 127.0.0.1:${p} (túnel privado de los equipos)`))
+      .catch((e) => console.error(`MQTT: no pude escuchar en 127.0.0.1:${config.mqtt.port} (${e.message})`));
+    if (config.mqtt.tls && config.tls.cert && config.tls.key) {
+      broker.listenTls({ port: config.mqtt.tlsPort, host: config.mqtt.tlsHost, cert: config.tls.cert, key: config.tls.key })
+        .then((p) => console.log(`MQTT (TLS) en ${config.mqtt.tlsHost}:${p}`))
+        .catch((e) => console.error(`MQTT TLS deshabilitado (${e.message})`));
+    }
+    telemetry.start();
+  }
   pluginServer.listen(config.pluginPort, config.pluginHost, () => {
     pluginUp = true;
     console.log(`Plugin frps en http://${config.pluginHost}:${config.pluginPort}/frp/handler`);
@@ -1953,7 +2115,7 @@ function main() {
   console.log(`Alertas: revisión cada ${config.alertCheckSeconds} s`);
   console.log(`Respaldos en ${path.resolve(config.backupDir)}${config.backupKey ? ' (cifrados)' : ''}`);
 
-  const shutdown = () => { monitor.stop(); bot.stop(); backups.stop(); snmpMon.stop(); hubFrpc.stop(); app.close(); pluginServer.close(); process.exit(0); };
+  const shutdown = () => { telemetry?.stop(); broker?.close(); monitor.stop(); bot.stop(); backups.stop(); snmpMon.stop(); hubFrpc.stop(); app.close(); pluginServer.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

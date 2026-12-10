@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telemetría · IIT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="telemetria.css">
+</head>
+<body class="tm-page">
+  <header class="tm-bar">
+    <button class="btn icon tm-menu" id="tm-menu" title="Equipos" aria-label="Mostrar equipos">☰</button>
+    <div class="brand">IIT <span>//</span> Telemetría</div>
+    <div class="tm-ranges" id="tm-ranges" role="tablist" aria-label="Rango de tiempo"></div>
+    <div class="spacer"></div>
+    <span class="tm-status" id="tm-status"></span>
+    <button class="btn small" id="tm-refresh" title="Refrescar">↻</button>
+  </header>
+
+  <div class="tm-layout">
+    <aside class="tm-side" id="tm-side">
+      <input id="tm-search" type="search" placeholder="Buscar equipo o métrica…">
+      <label class="tm-only"><input type="checkbox" id="tm-only-active"> Solo con telemetría</label>
+      <div id="tm-devices"></div>
+    </aside>
+
+    <main class="tm-main" id="tm-main">
+      <div class="tm-empty">Elija un equipo de la lista.</div>
+    </main>
+  </div>
+
+  <!-- Gráfica grande y ajustes de una métrica -->
+  <div id="tm-metric-modal" class="overlay hidden">
+    <div class="modal tm-metric-modal">
+      <div class="tm-modal-head">
+        <div>
+          <h2 id="tm-m-title">Métrica</h2>
+          <div class="sub" id="tm-m-sub"></div>
+        </div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <div class="tm-ranges" id="tm-m-ranges"></div>
+      <div id="tm-m-chart" class="tm-big-chart"></div>
+      <div id="tm-m-stats" class="tm-stats"></div>
+      <form id="tm-m-form" class="staff-only" autocomplete="off">
+        <h4>Ajustes</h4>
+        <div class="row">
+          <div class="field" style="flex:2"><label>Nombre</label><input name="label" maxlength="60"></div>
+          <div class="field"><label>Unidad</label><input name="unit" maxlength="12" placeholder="°C"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Crítico si ≤</label><input name="critLow" inputmode="decimal" placeholder="—"></div>
+          <div class="field"><label>Aviso si ≤</label><input name="warnLow" inputmode="decimal" placeholder="—"></div>
+          <div class="field"><label>Aviso si ≥</label><input name="warnHigh" inputmode="decimal" placeholder="—"></div>
+          <div class="field"><label>Crítico si ≥</label><input name="critHigh" inputmode="decimal" placeholder="—"></div>
+        </div>
+        <label class="tm-check"><input type="checkbox" name="hidden"> Ocultar en el portal de clientes</label>
+        <div class="hint">Al pasar a crítico se envía una alerta por los canales de Alertas (Telegram, webhooks), y otra cuando se normaliza.</div>
+        <div class="error" id="tm-m-error"></div>
+        <div class="actions">
+          <button class="btn small danger" type="button" id="tm-m-delete">Borrar métrica e historial</button>
+          <div class="spacer"></div>
+          <button class="btn primary small" type="submit">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Conexión del equipo: clave (una vez) e instrucciones -->
+  <div id="tm-conn-modal" class="overlay hidden">
+    <div class="modal tm-conn-modal">
+      <div class="tm-modal-head">
+        <div><h2>Conectar el equipo por MQTT</h2><div class="sub" id="tm-c-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <div id="tm-c-body"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="tm-toast"></div>
+  <script src="telemetria.js"></script>
+</body>
+</html>

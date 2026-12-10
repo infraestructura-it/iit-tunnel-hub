@@ -64,7 +64,7 @@ const EVENT_STYLE = {
   alerta_enviada: 'info', alerta_fallida: 'bad', alertas_configuradas: 'info',
   alertas_activadas: 'info', alertas_desactivadas: 'warn', instalador_generado: 'info',
   usuario_creado: 'info', usuario_modificado: 'info', usuario_eliminado: 'warn', cliente_creado: 'info', cliente_renombrado: 'info',
-  cliente_eliminado: 'warn', cliente_cambiado: 'info', cliente_grupo: 'info', grupo_creado: 'info', grupo_renombrado: 'info', grupo_eliminado: 'warn', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
+  cliente_eliminado: 'warn', cliente_cambiado: 'info', cliente_grupo: 'info', grupo_creado: 'info', grupo_renombrado: 'info', grupo_eliminado: 'warn', telemetria_activada: 'info', telemetria_clave_rotada: 'info', telemetria_desactivada: 'warn', metrica_nueva: 'info', metrica_cambiada: 'info', metrica_eliminada: 'warn', telemetria_limite: 'warn', mqtt_conectado: 'good', mqtt_rechazado: 'warn', mqtt_topic_denegado: 'warn', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
   '2fa_activado': 'good', '2fa_desactivado': 'warn',
   snmp_agregado: 'info', snmp_modificado: 'info', snmp_eliminado: 'warn', snmp_alerta: 'bad', snmp_normal: 'good',
   respaldo_creado: 'good', respaldo_fallido: 'bad', respaldo_descargado: 'info', respaldo_eliminado: 'warn', respaldos_configurados: 'info',
@@ -85,7 +85,10 @@ const EVENT_LABEL = {
   usuario_creado: 'Usuario creado', usuario_modificado: 'Usuario modificado', usuario_eliminado: 'Usuario eliminado',
   cliente_creado: 'Cliente creado', cliente_renombrado: 'Cliente renombrado', cliente_eliminado: 'Cliente eliminado',
   cliente_cambiado: 'Cambio de cliente', cliente_grupo: 'Cliente movido de grupo', grupo_creado: 'Grupo creado',
-  grupo_renombrado: 'Grupo modificado', grupo_eliminado: 'Grupo eliminado', sesion_iniciada: 'Sesión iniciada', login_fallido: 'Ingreso fallido',
+  grupo_renombrado: 'Grupo modificado', grupo_eliminado: 'Grupo eliminado',
+  telemetria_activada: 'Telemetría activada', telemetria_clave_rotada: 'Clave MQTT rotada', telemetria_desactivada: 'Telemetría desactivada',
+  metrica_nueva: 'Métrica nueva', metrica_cambiada: 'Métrica modificada', metrica_eliminada: 'Métrica borrada', telemetria_limite: 'Límite de métricas',
+  mqtt_conectado: 'MQTT conectado', mqtt_rechazado: 'MQTT rechazado', mqtt_topic_denegado: 'Topic MQTT denegado', sesion_iniciada: 'Sesión iniciada', login_fallido: 'Ingreso fallido',
   contrasena_cambiada: 'Contraseña cambiada', '2fa_activado': '2FA activado', '2fa_desactivado': '2FA desactivado',
   snmp_agregado: 'Equipo SNMP agregado', snmp_modificado: 'Equipo SNMP modificado', snmp_eliminado: 'Equipo SNMP eliminado',
   snmp_alerta: 'Alerta SNMP', snmp_normal: 'SNMP normalizado',
@@ -1299,6 +1302,7 @@ function renderCitas(list) {
 
 $('#citas-btn').addEventListener('click', openCitas);
 $('#datacenter-btn').addEventListener('click', () => window.open('datacenter.html', '_blank'));
+$('#telemetria-btn').addEventListener('click', () => window.open('telemetria.html', '_blank'));
 
 $('#cita-new-form').addEventListener('submit', async (e) => {
   e.preventDefault();

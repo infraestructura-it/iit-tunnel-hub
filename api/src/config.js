@@ -62,6 +62,17 @@ const config = {
   // Pantalla por WebRTC (agente en el equipo): servidores STUN/TURN que usan navegador y agente.
   // JSON como el de RTCPeerConnection, p. ej. [{"urls":"turn:turn.ejemplo.com:3478","username":"u","credential":"c"}]
   webrtc: { iceServers: iceServers(env.WEBRTC_ICE_SERVERS) },
+  // Telemetría MQTT (v2.1): broker propio. Texto plano solo en 127.0.0.1 (túnel privado stcp y el propio
+  // servidor); con el certificado del hub (HUB_TLS_*) también MQTT sobre TLS hacia afuera.
+  mqtt: {
+    enabled: (env.MQTT_ENABLED ?? '1') !== '0',
+    port: int('MQTT_PORT', 1883),
+    tlsPort: int('MQTT_TLS_PORT', 8883),
+    tlsHost: env.MQTT_TLS_HOST || '0.0.0.0',
+    tls: (env.MQTT_TLS ?? '1') !== '0',
+    // Puerto local que abre el visitante del túnel en cada equipo (127.0.0.1:<puerto>)
+    tunnelPort: int('MQTT_TUNNEL_PORT', 1883),
+  },
   // Binarios del agente que descargan los instaladores (agente/compilar.sh)
   agentDistDir: env.AGENT_DIST_DIR || path.join(__dirname, '..', '..', 'agente', 'dist'),
   guacd: {

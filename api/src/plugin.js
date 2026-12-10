@@ -13,7 +13,7 @@ const { browserKind } = require('./remote');
 
 const HUB_USER = '_hub'; // frpc interno del hub (ver hubfrpc.js); los ids de máquina no admiten "_"
 
-function createPluginHandler(store, frpsStatus, { hub = null } = {}) {
+function createPluginHandler(store, frpsStatus, { hub = null, mqttTunnel = () => null } = {}) {
   // Máquinas a las que se les pidió reconectarse para aplicar cambios (accesos, clave stcp).
   // Se rechaza su próximo latido: frpc cierra la sesión, vuelve a entrar y frps vuelve a preguntar NewProxy.
   const reloadPending = new Set();
@@ -53,7 +53,15 @@ function createPluginHandler(store, frpsStatus, { hub = null } = {}) {
 
   function newProxy(c) {
     const id = c.user?.user;
-    if (id === HUB_USER) return deny('el frpc del hub solo visita servicios, no publica');
+    if (id === HUB_USER) {
+      // Única excepción: el broker MQTT del hub por stcp. El hub fija la clave; cualquier máquina habilitada
+      // puede visitarlo (para entrar al broker igual necesita su propia clave MQTT).
+      const sk = mqttTunnel();
+      if (sk && c.proxy_name === `${HUB_USER}.mqtt` && c.proxy_type === 'stcp') {
+        return { reject: false, unchange: false, content: { ...c, sk, allow_users: ['*'] } };
+      }
+      return deny('el frpc del hub solo publica el broker MQTT (stcp "mqtt")');
+    }
     const m = id ? store.getMachine(id) : null;
     if (!m || !m.enabled) return deny('máquina no autorizada');
 

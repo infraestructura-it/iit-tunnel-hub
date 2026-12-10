@@ -109,6 +109,10 @@ function message(alert, tz) {
       return `🔴 Datacenter · ${alert.sensor.name} en crítico: ${alert.value}${alert.sensor.unit ? ' ' + alert.sensor.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
     case 'dc_ok':
       return `🟢 Datacenter · ${alert.sensor.name} normalizado: ${alert.value}${alert.sensor.unit ? ' ' + alert.sensor.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
+    case 'tm_alert':
+      return `🔴 Telemetría · ${alert.metric.label} en crítico: ${alert.value}${alert.metric.unit ? ' ' + alert.metric.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
+    case 'tm_ok':
+      return `🟢 Telemetría · ${alert.metric.label} normalizado: ${alert.value}${alert.metric.unit ? ' ' + alert.metric.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
     case 'backup_failed':
       return `💾 Falló el respaldo ${alert.kind === 'auto' ? 'automático ' : ''}de la base del hub\n${alert.error || ''}`.trim();
     case 'test':
