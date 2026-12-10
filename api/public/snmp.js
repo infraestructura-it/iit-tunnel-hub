@@ -154,6 +154,7 @@ async function renderSnmp() {
         <div class="seg" id="snmp-range">${['6h', '24h', '7d', '30d'].map((r) => `<button class="${sn.chart.range === r ? 'on' : ''}" data-range="${r}">${r}</button>`).join('')}</div>
       </div>
       <div id="snmp-chart" class="snmp-chart"></div>
+      <div id="snmp-zoom"></div>
     </div>
 
     ${t.supplies?.length ? `<h4 class="section-title">Consumibles</h4><div class="snmp-supplies">${t.supplies.map((s) => `
@@ -221,6 +222,7 @@ async function fillChartOptions(d) {
     sel.innerHTML = '<option>Sin historial todavía</option>';
     sel.disabled = true;
     $('#snmp-chart').innerHTML = '<div class="chart-empty">El historial se guarda cada 5 minutos: aparecerá después de las primeras lecturas.</div>';
+    if ($('#snmp-zoom')) $('#snmp-zoom').innerHTML = '';
     return;
   }
   sel.disabled = false;
@@ -237,14 +239,21 @@ async function drawChart() {
   const metrics = isIf ? [`${key}.in`, `${key}.out`] : [key];
   let h;
   try { h = await api('GET', `/snmp/devices/${d.id}/history?range=${sn.chart.range}&metric=${encodeURIComponent(metrics.join(','))}`); }
-  catch (err) { $('#snmp-chart').innerHTML = `<div class="chart-empty">${esc(err.message)}</div>`; return; }
+  catch (err) { $('#snmp-chart').innerHTML = `<div class="chart-empty">${esc(err.message)}</div>`; $('#snmp-zoom').innerHTML = ''; return; }
   const meta = { ...(d.meta || {}), ...(d.customMeta || {}) };
   const unit = isIf ? 'bps' : /^(supply|disk)\./.test(key) ? '%' : meta[key]?.unit || '';
   const fmt = isIf ? bps : (v) => `${v.toLocaleString('es-CO', { maximumFractionDigits: 1 })}${unit ? ' ' + unit : ''}`;
   const series = metrics.map((m, i) => ({ name: isIf ? (i ? 'Salida' : 'Entrada') : ($('#snmp-metric').selectedOptions[0]?.textContent || m), color: SERIES[i], pts: h.series[m] || [] }));
   const width = Math.max(280, Math.round($('#snmp-chart').clientWidth || 720));
-  $('#snmp-chart').innerHTML = lineChart(series, { from: h.from, to: h.to, fmt, max: unit === '%' ? 100 : null, width });
-  bindChartHover(series, fmt);
+  // Barra de rango (zoom.js): la gráfica, el cursor y las lecturas siguen el tramo elegido
+  const show = (a = h.from, b = h.to) => {
+    const vis = series.map((s) => ({ ...s, pts: IITZoom.filter(s.pts, a, b) }));
+    $('#snmp-chart').innerHTML = lineChart(vis, { from: a, to: b, fmt, max: unit === '%' ? 100 : null, width });
+    bindChartHover(vis, fmt);
+  };
+  show();
+  $('#snmp-zoom').innerHTML = '';
+  if (series.some((s) => s.pts.length > 2)) IITZoom.attach($('#snmp-zoom'), { from: h.from, to: h.to, series, onChange: show });
 }
 
 /** Gráfica de líneas en SVG: eje Y con valores redondos, línea de 2 px, área tenue, retícula fina. */

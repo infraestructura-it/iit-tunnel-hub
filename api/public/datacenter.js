@@ -113,20 +113,32 @@ async function openChart(id) {
 
 async function drawChart() {
   $('#dc-chart').innerHTML = '<div class="chat-empty">cargando…</div>';
+  $('#dc-zoom').innerHTML = '';
   const { points } = await api('GET', `/dc/sensors/${chartSensor.id}/history?range=${chartRange}`);
-  if (!points.length) { $('#dc-chart').innerHTML = '<div class="chat-empty">Sin datos en este rango.</div>'; $('#dc-chart-legend').innerHTML = ''; return; }
+  if (!points.length) { $('#dc-chart').innerHTML = '<div class="chat-empty">Sin datos en este rango.</div>'; $('#dc-chart-legend').innerHTML = ''; $('#dc-zoom').innerHTML = ''; return; }
   let series;
   if (chartSensor.kind === 'energia') {
     series = [0, 1, 2].map((n) => ({ name: 'L' + (n + 1) + ' (V)', color: PHASE_COLORS[n], data: points.map((p) => [p.ts, p.extra && p.extra.v ? p.extra.v[n] : null]) }));
   } else {
     series = [{ name: chartSensor.name + (chartSensor.unit ? ' (' + chartSensor.unit + ')' : ''), color: '#38bdf8', data: points.map((p) => [p.ts, p.value]) }];
   }
-  $('#dc-chart').innerHTML = buildChart(series);
+  // Barra de rango (zoom.js): acerca un tramo sin volver a consultar
+  const ts = points.map((p) => p.ts);
+  const from = Math.min(...ts), to = Math.max(...ts);
+  const show = (a, b) => {
+    const vis = a == null ? series : series.map((s) => ({ ...s, data: IITZoom.filter(s.data, a, b) }));
+    $('#dc-chart').innerHTML = vis.some((s) => s.data.some((d) => d[1] != null)) ? buildChart(vis, a, b) : '<div class="chat-empty">Sin datos en este tramo: amplíe la ventana.</div>';
+  };
+  show();
+  $('#dc-zoom').innerHTML = '';
+  if (points.length > 2 && to > from) {
+    IITZoom.attach($('#dc-zoom'), { from, to, series: series.map((s) => ({ color: s.color, pts: s.data })), onChange: show });
+  }
   $('#dc-chart-legend').innerHTML = series.map((s) => `<span><b style="background:${s.color}"></b>${esc(s.name)}</span>`).join('')
     + (chartSensor.unit && chartSensor.kind !== 'energia' ? '' : '');
 }
 
-function buildChart(series) {
+function buildChart(series, za, zb) {
   const W = 900, H = 260, pad = { l: 46, r: 12, t: 12, b: 26 };
   const all = series.flatMap((s) => s.data.map((d) => d[1]).filter((v) => v != null && isFinite(v)));
   const xs = series.flatMap((s) => s.data.map((d) => d[0]));
@@ -134,7 +146,7 @@ function buildChart(series) {
   let min = Math.min(...all), max = Math.max(...all);
   if (min === max) { min -= 1; max += 1; }
   const pad10 = (max - min) * 0.08; min -= pad10; max += pad10;
-  const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
+  const x0 = za ?? Math.min(...xs), x1 = zb ?? (Math.max(...xs) || x0 + 1);
   const sx = (t) => pad.l + (x1 === x0 ? 0 : (t - x0) / (x1 - x0)) * (W - pad.l - pad.r);
   const sy = (v) => H - pad.b - ((v - min) / (max - min)) * (H - pad.t - pad.b);
   const grid = [];
