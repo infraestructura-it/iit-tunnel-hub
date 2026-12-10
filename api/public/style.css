@@ -117,6 +117,45 @@ main { margin-left: var(--nav, 0px); padding: 24px; }
 .toolbar input { max-width: 320px; }
 .toolbar .spacer { flex: 1; }
 
+/* ---------- grupos (v2.0): barra de grupos y secciones Grupo › Cliente ---------- */
+.brand small.ver { color: var(--cyan); letter-spacing: .08em; text-transform: none; }
+.group-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.gchip {
+  --g: var(--cyan);
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; color: var(--muted);
+  transition: border-color .15s, color .15s, background .15s;
+}
+.gchip:hover { border-color: var(--g); color: var(--text); }
+.gchip.active { border-color: var(--g); color: var(--text); background: color-mix(in srgb, var(--g) 12%, var(--panel)); }
+.gdot { width: 9px; height: 9px; border-radius: 50%; background: var(--g); box-shadow: 0 0 8px color-mix(in srgb, var(--g) 60%, transparent); flex: none; }
+.gchip .gcount { font-family: var(--code); font-size: 11px; color: var(--green); }
+.gchip .gdown { font-family: var(--code); font-size: 10px; color: var(--bg); background: var(--red); border-radius: 999px; padding: 0 6px; }
+
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.swatches.mini { margin: 0; gap: 4px; }
+.swatch { --g: var(--cyan); width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; background: var(--g); cursor: pointer; padding: 0; outline-offset: 2px; }
+.swatches.mini .swatch { width: 14px; height: 14px; }
+.swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+.small-select { padding: 4px 8px; font-size: 12px; min-width: 130px; }
+.machines-table.grouped tbody.group-body + tbody.group-body .group-row td { border-top: 1px solid var(--line-2); }
+.group-row { cursor: pointer; --g: var(--dim); }
+.group-row td { padding: 0 !important; background: linear-gradient(90deg, color-mix(in srgb, var(--g) 14%, transparent), transparent 60%); border-bottom: 1px solid var(--line); }
+.group-row:hover td { background: linear-gradient(90deg, color-mix(in srgb, var(--g) 22%, transparent), transparent 70%); }
+.group-head { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-left: 3px solid var(--g); flex-wrap: wrap; }
+.group-head .caret { color: var(--muted); font-size: 12px; transition: transform .15s; width: 12px; }
+.group-row.folded .caret { transform: rotate(-90deg); }
+.group-head .gtitle { font-family: var(--display); font-weight: 700; font-size: 15px; letter-spacing: .02em; }
+.group-head .gmeta { color: var(--muted); font-size: 12px; }
+.group-head .gbar { margin-left: auto; width: 120px; height: 5px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.group-head .gbar span { display: block; height: 100%; background: var(--green); border-radius: inherit; }
+.group-head .gonline { font-family: var(--code); font-size: 11px; color: var(--green); min-width: 92px; text-align: right; }
+.client-row td { padding: 0 !important; border-bottom: 1px solid var(--line); }
+.client-head { display: flex; align-items: baseline; gap: 10px; padding: 6px 14px 6px 31px; border-left: 3px solid color-mix(in srgb, var(--g) 45%, transparent); }
+.client-head .cname { color: var(--purple); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.client-head .cmeta { color: var(--dim); font-size: 11px; font-family: var(--code); }
+.machines-table.grouped .machine-row td:first-child { padding-left: 31px; }
+
 /* ---------- tabla de equipos ---------- */
 .table-wrap { container-type: inline-size; }
 .machines-table { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); border-collapse: separate; border-spacing: 0; }
@@ -326,6 +365,12 @@ pre.code { background: #05070b; border: 1px solid var(--line-2); border-radius: 
   .machines-table td::before { content: attr(data-label); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
   .machines-table td.c-actions { display: block; }
   .machines-table td.c-actions::before { content: none; }
+  .machines-table .group-row td, .machines-table .client-row td { display: block; }
+  .machines-table .group-row td::before, .machines-table .client-row td::before { content: none; }
+  .machines-table.grouped .machine-row td:first-child { padding-left: 12px; }
+  .group-head .gbar { display: none; }
+  .group-head .gonline { margin-left: auto; min-width: 0; }
+  .client-head { padding-left: 14px; }
 }
 
 @media (max-width: 900px) {

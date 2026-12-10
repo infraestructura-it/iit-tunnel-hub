@@ -14,7 +14,7 @@
 <!-- Acceso -->
 <div id="login" class="login hidden">
   <div class="login-card">
-    <div class="brand">IIT <span>//</span> Tunnel Hub<small>Infraestructura-IT</small></div>
+    <div class="brand">IIT <span>//</span> Tunnel Hub<small>Infraestructura-IT</small><small class="ver">v2.0</small></div>
 
     <!-- Usuario y contraseña (+ código 2FA si lo tiene activo) -->
     <form id="login-form" autocomplete="on">
@@ -70,7 +70,7 @@
 
   <!-- Barra de navegación lateral -->
   <aside class="sidebar" id="sidebar">
-    <div class="brand">IIT <span>//</span> Tunnel Hub<small>Infraestructura-IT</small></div>
+    <div class="brand">IIT <span>//</span> Tunnel Hub<small>Infraestructura-IT</small><small class="ver" id="hub-version">v2.0</small></div>
     <nav>
       <button class="nav-item active" id="nav-machines" title="Equipos"><span class="ico">🖥</span><span class="lbl">Equipos</span></button>
       <button class="nav-item ai-btn staff-only" id="ai-btn" title="Asistente IA"><span class="ico">🤖</span><span class="lbl">Asistente IA</span><span class="badge hidden" id="ai-badge"></span></button>
@@ -98,14 +98,17 @@
       <div class="tile" style="--accent:var(--amber)"><div class="k">Tráfico total</div><div class="v" id="t-traffic">–</div><div class="s">desde el arranque de frps</div></div>
     </div>
 
+    <div class="group-bar hidden" id="group-bar" aria-label="Grupos"></div>
+
     <div class="toolbar">
-      <input id="search" type="search" placeholder="Buscar por nombre, cliente o id…">
+      <input id="search" type="search" placeholder="Buscar por nombre, cliente, grupo o id…">
       <select id="filter" style="max-width:170px">
         <option value="all">Todas</option>
         <option value="online">En línea</option>
         <option value="offline">Fuera de línea</option>
         <option value="disabled">Deshabilitadas</option>
       </select>
+      <button class="btn icon" id="fold-all" title="Plegar o desplegar todos los grupos">⊟</button>
       <div class="spacer"></div>
       <button class="btn admin-only" id="enroll-new" title="Código de un solo uso: el equipo se registra al instalar">📲<span class="lbl"> Instalar con código</span></button>
       <button class="btn primary staff-only" id="new-machine">+ Registrar máquina</button>
@@ -248,14 +251,15 @@
   <div class="modal users-modal">
     <div class="ai-head">
       <div style="flex:1;min-width:0">
-        <h2>Usuarios y clientes</h2>
-        <div class="sub">Los técnicos operan solo los clientes asignados; los usuarios de cliente consultan sus equipos.</div>
+        <h2>Usuarios, clientes y grupos</h2>
+        <div class="sub">Grupo → Cliente → Equipos. Los técnicos operan solo los clientes asignados; los usuarios de cliente consultan sus equipos.</div>
       </div>
       <button class="btn icon" data-close title="Cerrar">✕</button>
     </div>
     <div class="tabs" id="users-tabs">
       <button class="tab active" data-utab="users">Usuarios</button>
       <button class="tab" data-utab="clients">Clientes</button>
+      <button class="tab" data-utab="groups">Grupos</button>
     </div>
     <div data-upanel="users">
       <div id="users-list"></div>
@@ -289,9 +293,22 @@
       <div id="clients-list"></div>
       <form id="client-form" class="row" style="margin-top:12px;align-items:end">
         <div class="field" style="margin:0"><label>Nuevo cliente</label><input name="name" required maxlength="80" placeholder="Hotel Sur"></div>
+        <div class="field" style="margin:0"><label>Grupo</label><select name="groupId" id="client-new-group"></select></div>
         <div style="flex:none"><button class="btn primary small" type="submit">Agregar</button></div>
       </form>
       <div class="error" id="client-error"></div>
+    </div>
+    <div data-upanel="groups" class="hidden">
+      <div class="hint" style="margin:0 0 12px">Los grupos organizan el panel por encima de los clientes (por ejemplo: CDA, Hoteles, Oficina IIT). No cambian permisos: cada técnico sigue viendo solo sus clientes.</div>
+      <div id="groups-list"></div>
+      <form id="group-form" style="margin-top:12px">
+        <div class="row" style="align-items:end">
+          <div class="field" style="margin:0"><label>Nuevo grupo</label><input name="name" required maxlength="60" placeholder="CDA"></div>
+          <div style="flex:none"><button class="btn primary small" type="submit">Agregar</button></div>
+        </div>
+        <div class="swatches" id="group-swatches" role="radiogroup" aria-label="Color del grupo"></div>
+      </form>
+      <div class="error" id="group-error"></div>
     </div>
   </div>
 </div>

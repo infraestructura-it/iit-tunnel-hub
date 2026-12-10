@@ -36,7 +36,7 @@ const INC = require('./incidents');
 const { CitaService, view: citaView, callView, phase: citaPhase } = require('./citas');
 const DC = require('./datacenter');
 
-const VERSION = '1.1.0';
+const VERSION = '2.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -324,6 +324,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const ids = new Set(machines.map((m) => m.id));
     const services = store.listServices().filter((s) => ids.has(s.machine_id));
     const base = {
+      version: VERSION,
       machines: machines.length,
       enabled: machines.filter((m) => m.enabled).length,
       online: machines.filter((m) => status.clients.has(m.id)).length,
@@ -1302,7 +1303,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
 
   route('GET', '/api/auth/me', async (_req, _p, ctx) => [200, {
     user: ctx.user ? userView(ctx.user) : { username: 'token-api', name: 'Token de administración', role: 'admin', via: 'token' },
-    clients: (ctx.clientIds === null ? store.listClients() : store.listClients().filter((c) => ctx.clientIds.has(c.id))).map((c) => ({ id: c.id, name: c.name })),
+    clients: (ctx.clientIds === null ? store.listClients() : store.listClients().filter((c) => ctx.clientIds.has(c.id))).map((c) => ({ id: c.id, name: c.name, groupId: c.group_id || null })),
   }], 'session');
 
   const mustSessionUser = (ctx) => {
@@ -1453,23 +1454,45 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
   route('GET', '/api/clients', async (_req, _p, ctx) => [200, store.listClients().filter((c) => ctx.canUseClient(c.id))], 'any');
 
   route('POST', '/api/clients', async (req) => {
-    const name = String((await readJson(req)).name || '').trim().slice(0, 80);
+    const body = await readJson(req);
+    const name = String(body.name || '').trim().slice(0, 80);
     if (!name) throw M.bad('el nombre del cliente es obligatorio');
     if (store.clientByName(name)) throw new M.HttpError(409, `ya existe el cliente "${name}"`);
-    const c = store.createClient(name);
+    const gid = body.groupId ? String(body.groupId) : null;
+    if (gid && !store.getGroup(gid)) throw M.bad(`no existe el grupo "${gid}"`);
+    let c = store.createClient(name);
+    if (gid) c = store.setClientGroup(c.id, gid);
     store.event(null, 'cliente_creado', c.name, 0);
     return [201, c];
   }, 'admin');
 
+  // Cambia el nombre y/o el grupo del cliente: { name?, groupId? } (groupId null o '' = sin grupo)
   route('PATCH', '/api/clients/:id', async (req, p) => {
     const c = store.getClient(p.id);
     if (!c) throw new M.HttpError(404, 'no existe el cliente');
-    const name = String((await readJson(req)).name || '').trim().slice(0, 80);
-    if (!name) throw M.bad('el nombre del cliente es obligatorio');
-    const other = store.clientByName(name);
-    if (other && other.id !== c.id) throw new M.HttpError(409, `ya existe el cliente "${name}"`);
-    store.event(null, 'cliente_renombrado', `${c.name} → ${name}`, 0);
-    return [200, store.renameClient(c.id, name)];
+    const body = await readJson(req);
+    if (body.name === undefined && body.groupId === undefined) throw M.bad('indique name o groupId');
+    let out = c;
+    if (body.groupId !== undefined) {
+      const gid = body.groupId === null || body.groupId === '' ? null : String(body.groupId);
+      const g = gid ? store.getGroup(gid) : null;
+      if (gid && !g) throw M.bad(`no existe el grupo "${gid}"`);
+      if ((c.group_id || null) !== gid) {
+        out = store.setClientGroup(c.id, gid);
+        store.event(null, 'cliente_grupo', `${c.name} → ${g ? g.name : 'sin grupo'}`, 0);
+      }
+    }
+    if (body.name !== undefined) {
+      const name = String(body.name || '').trim().slice(0, 80);
+      if (!name) throw M.bad('el nombre del cliente es obligatorio');
+      const other = store.clientByName(name);
+      if (other && other.id !== c.id) throw new M.HttpError(409, `ya existe el cliente "${name}"`);
+      if (name !== c.name) {
+        store.event(null, 'cliente_renombrado', `${c.name} → ${name}`, 0);
+        out = store.renameClient(c.id, name);
+      }
+    }
+    return [200, out];
   }, 'admin');
 
   route('DELETE', '/api/clients/:id', async (_req, p) => {
@@ -1479,6 +1502,67 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     store.deleteClient(c.id);
     store.event(null, 'cliente_eliminado', c.name, 0);
     return [200, { deleted: c.id }];
+  }, 'admin');
+
+  // ---------- grupos (v2.0): nivel por encima de los clientes, solo organiza la vista ----------
+  const GROUP_COLOR_RE = /^#[0-9a-f]{6}$/i;
+  const groupFields = (body, { partial = false } = {}) => {
+    const out = {};
+    if (!partial || body.name !== undefined) {
+      const name = String(body.name || '').trim().slice(0, 60);
+      if (!name) throw M.bad('el nombre del grupo es obligatorio');
+      out.name = name;
+    }
+    if (body.color !== undefined) {
+      const color = String(body.color || '').trim();
+      if (color && !GROUP_COLOR_RE.test(color)) throw M.bad('color debe ser #RRGGBB o vacío');
+      out.color = color.toLowerCase();
+    }
+    if (body.position !== undefined) {
+      const pos = Number(body.position);
+      if (!Number.isInteger(pos) || pos < 0 || pos > 100000) throw M.bad('position debe ser un entero ≥ 0');
+      out.position = pos;
+    }
+    return out;
+  };
+  const groupView = (g) => ({ id: g.id, name: g.name, color: g.color || '', position: g.position, clients: g.clients ?? 0, machines: g.machines ?? 0, createdAt: g.created_at });
+
+  // Cualquier rol: admin ve todos; técnico y cliente, solo los grupos de sus clientes visibles
+  route('GET', '/api/groups', async (_req, _p, ctx) => {
+    const groups = store.listGroups();
+    if (ctx.clientIds === null) return [200, groups.map(groupView)];
+    const mine = new Set(store.listClients().filter((c) => ctx.clientIds.has(c.id) && c.group_id).map((c) => c.group_id));
+    return [200, groups.filter((g) => mine.has(g.id)).map((g) => ({ id: g.id, name: g.name, color: g.color || '', position: g.position }))];
+  }, 'any');
+
+  route('POST', '/api/groups', async (req) => {
+    const f = groupFields(await readJson(req));
+    if (store.groupByName(f.name)) throw new M.HttpError(409, `ya existe el grupo "${f.name}"`);
+    const g = store.createGroup(f);
+    if (f.position !== undefined) store.updateGroup(g.id, { position: f.position });
+    store.event(null, 'grupo_creado', g.name, 0);
+    return [201, groupView(store.listGroups().find((x) => x.id === g.id))];
+  }, 'admin');
+
+  route('PATCH', '/api/groups/:id', async (req, p) => {
+    const g = store.getGroup(p.id);
+    if (!g) throw new M.HttpError(404, 'no existe el grupo');
+    const f = groupFields(await readJson(req), { partial: true });
+    if (f.name !== undefined) {
+      const other = store.groupByName(f.name);
+      if (other && other.id !== g.id) throw new M.HttpError(409, `ya existe el grupo "${f.name}"`);
+    }
+    store.updateGroup(g.id, f);
+    if (f.name !== undefined && f.name !== g.name) store.event(null, 'grupo_renombrado', `${g.name} → ${f.name}`, 0);
+    return [200, groupView(store.listGroups().find((x) => x.id === g.id))];
+  }, 'admin');
+
+  route('DELETE', '/api/groups/:id', async (_req, p) => {
+    const g = store.getGroup(p.id);
+    if (!g) throw new M.HttpError(404, 'no existe el grupo');
+    store.deleteGroup(g.id);
+    store.event(null, 'grupo_eliminado', `${g.name} (sus clientes quedan sin grupo)`, 0);
+    return [200, { deleted: g.id }];
   }, 'admin');
 
   // ---------- instalación con código de un solo uso ----------
