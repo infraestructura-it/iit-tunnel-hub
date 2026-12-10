@@ -460,6 +460,13 @@ check "renombrar un cliente no le quita el grupo" '[ "$(sapi admin PATCH /client
 check "el técnico solo ve los grupos de sus clientes" '[ "$(sapi tec1 GET /groups | jq -r "[.[].id] | join(\",\")")" = clinicas ]'
 check "el técnico no administra grupos ni mueve clientes" '[ "$(scode tec1 POST /groups -d "{\"name\":\"Mio\"}")" = 403 ] && [ "$(scode tec1 PATCH /groups/clinicas -d "{\"name\":\"Mio\"}")" = 403 ] && [ "$(scode tec1 PATCH /clients/clinica-norte -d "{\"groupId\":null}")" = 403 ]'
 check "/auth/me trae el grupo de cada cliente" '[ "$(sapi tec1 GET /auth/me | jq -r ".clients[0].groupId")" = clinicas ]'
+# Mover una máquina de cliente (detalle de la máquina, v2.0.2): con eso cambia de grupo
+MV=$(api POST /machines -d '{"name":"Movil","client":"Hotel Sur"}' | jq -r .machine.id)
+check "el admin mueve una máquina a otro cliente (y queda en su grupo)" '[ "$(sapi admin PATCH /machines/$MV -d "{\"clientId\":\"clinica-norte\"}" | jq -r .clientId)" = clinica-norte ] && [ "$(api GET "/events?machine=$MV" | jq -r "[.[] | select(.kind==\"cliente_cambiado\")] | length")" = 1 ]'
+check "al moverla a su cliente, el técnico ya la ve" '[ "$(scode tec1 GET /machines/$MV)" = 200 ]'
+check "el técnico no la mueve a un cliente ajeno ni la deja sin cliente" '[ "$(scode tec1 PATCH /machines/$MV -d "{\"clientId\":\"hotel-sur\"}")" = 404 ] && [ "$(scode tec1 PATCH /machines/$MV -d "{\"client\":\"\"}")" = 400 ] && [ "$(api GET /machines/$MV | jq -r .clientId)" = clinica-norte ]'
+check "el admin la deja sin cliente y el técnico deja de verla" '[ "$(sapi admin PATCH /machines/$MV -d "{\"client\":\"\"}" | jq -r .clientId)" = null ] && [ "$(scode tec1 GET /machines/$MV)" = 404 ]'
+api DELETE /machines/$MV >/dev/null
 check "reordenar grupos con position" 'sapi admin PATCH /groups/hoteles -d "{\"position\":0}" >/dev/null && [ "$(api GET /groups | jq -r "[.[].id] | join(\",\")")" = "hoteles,clinicas" ]'
 check "position inválida → 400" '[ "$(scode admin PATCH /groups/hoteles -d "{\"position\":-1}")" = 400 ]'
 check "borrar un grupo deja a sus clientes sin grupo (no borra clientes ni máquinas)" '[ "$(scode admin DELETE /groups/hoteles)" = 200 ] && [ "$(api GET /clients | jq -r ".[] | select(.id==\"hotel-sur\") | .group_id")" = null ] && [ "$(api GET /machines/$HOT | jq -r .id)" = "$HOT" ]'
