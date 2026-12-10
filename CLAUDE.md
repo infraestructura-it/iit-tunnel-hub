@@ -191,7 +191,8 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Borrar un grupo pone `group_id = NULL` en sus clientes (en transacción) y no borra clientes ni máquinas.
 - Panel: `buildSections()` agrupa por grupo (orden `position`, nombre; "Sin grupo" al final) y por cliente ("Sin cliente" al final). Cada grupo es un `<tbody class="group-body">` con fila de grupo (plegable) y filas de cliente. Plegados y filtro de grupo se guardan en `localStorage` (`iit-hub-vista`, con try/catch). Con búsqueda activa no se pliega nada. Sin grupos creados, la barra de grupos se oculta y solo hay subtítulos por cliente.
 - Eventos: `grupo_creado`, `grupo_renombrado`, `grupo_eliminado`, `cliente_grupo`.
-- Versión del hub: `VERSION` en `server.js` (2.0.0), también en `/api/summary` y `/api/health`; el panel la muestra en la barra lateral.
+- Versión del hub: `VERSION` en `server.js` (2.0.x), también en `/api/summary` y `/api/health`; el panel la muestra en la barra lateral.
+- Cambio de contraseña obligatorio: mientras `mustChangePassword`, `refresh()` no consulta (el servidor responde 403 a todo) y `openAccount(true)` no reinicia el formulario si ya está abierto; antes, la actualización cada 5 s borraba lo que la persona escribía.
 
 ## Usuarios y permisos: reglas (no romper)
 

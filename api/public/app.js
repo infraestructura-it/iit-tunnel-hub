@@ -223,6 +223,8 @@ function applyRole() {
 // ---------- carga y render ----------
 
 async function refresh() {
+  // Con la contraseña temporal pendiente el servidor responde 403 a todo: no consultar hasta que la cambie
+  if (state.me?.user?.mustChangePassword) return;
   try {
     const [summary, machines, events, snmp, groups, clients] = await Promise.all([
       api('GET', '/summary'), api('GET', '/machines'), api('GET', '/events?limit=60'), api('GET', '/snmp/devices').catch(() => []),
