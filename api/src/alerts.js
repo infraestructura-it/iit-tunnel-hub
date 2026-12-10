@@ -113,6 +113,10 @@ function message(alert, tz) {
       return `🔴 Telemetría · ${alert.metric.label} en crítico: ${alert.value}${alert.metric.unit ? ' ' + alert.metric.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
     case 'tm_ok':
       return `🟢 Telemetría · ${alert.metric.label} normalizado: ${alert.value}${alert.metric.unit ? ' ' + alert.metric.unit : ''}\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
+    case 'gpio_alerta':
+      return `🔔 Control · ${alert.input.name}: ${alert.input.text} (GPIO ${alert.input.pin})\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
+    case 'gpio_ok':
+      return `🟢 Control · ${alert.input.name}: ${alert.input.text} (GPIO ${alert.input.pin})\n${alert.machine.name}${alert.machine.client ? ` · ${alert.machine.client}` : ''}`;
     case 'backup_failed':
       return `💾 Falló el respaldo ${alert.kind === 'auto' ? 'automático ' : ''}de la base del hub\n${alert.error || ''}`.trim();
     case 'test':

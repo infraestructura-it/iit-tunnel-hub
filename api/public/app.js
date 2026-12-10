@@ -64,7 +64,7 @@ const EVENT_STYLE = {
   alerta_enviada: 'info', alerta_fallida: 'bad', alertas_configuradas: 'info',
   alertas_activadas: 'info', alertas_desactivadas: 'warn', instalador_generado: 'info',
   usuario_creado: 'info', usuario_modificado: 'info', usuario_eliminado: 'warn', cliente_creado: 'info', cliente_renombrado: 'info',
-  cliente_eliminado: 'warn', cliente_cambiado: 'info', cliente_grupo: 'info', grupo_creado: 'info', grupo_renombrado: 'info', grupo_eliminado: 'warn', telemetria_activada: 'info', telemetria_clave_rotada: 'info', telemetria_desactivada: 'warn', metrica_nueva: 'info', metrica_cambiada: 'info', metrica_eliminada: 'warn', telemetria_limite: 'warn', mqtt_conectado: 'good', mqtt_rechazado: 'warn', mqtt_topic_denegado: 'warn', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
+  cliente_eliminado: 'warn', cliente_cambiado: 'info', cliente_grupo: 'info', grupo_creado: 'info', grupo_renombrado: 'info', grupo_eliminado: 'warn', telemetria_activada: 'info', telemetria_clave_rotada: 'info', telemetria_desactivada: 'warn', metrica_nueva: 'info', metrica_cambiada: 'info', metrica_eliminada: 'warn', telemetria_limite: 'warn', mqtt_conectado: 'good', mqtt_rechazado: 'warn', mqtt_topic_denegado: 'warn', gpio_configurado: 'info', gpio_editado: 'info', gpio_quitado: 'warn', gpio_salida: 'info', gpio_entrada: 'warn', gpio_contador: 'info', sensor_agregado: 'info', sensor_quitado: 'warn', sesion_iniciada: 'good', login_fallido: 'bad', contrasena_cambiada: 'info',
   '2fa_activado': 'good', '2fa_desactivado': 'warn',
   snmp_agregado: 'info', snmp_modificado: 'info', snmp_eliminado: 'warn', snmp_alerta: 'bad', snmp_normal: 'good',
   respaldo_creado: 'good', respaldo_fallido: 'bad', respaldo_descargado: 'info', respaldo_eliminado: 'warn', respaldos_configurados: 'info',
@@ -87,6 +87,7 @@ const EVENT_LABEL = {
   cliente_cambiado: 'Cambio de cliente', cliente_grupo: 'Cliente movido de grupo', grupo_creado: 'Grupo creado',
   grupo_renombrado: 'Grupo modificado', grupo_eliminado: 'Grupo eliminado',
   telemetria_activada: 'Telemetría activada', telemetria_clave_rotada: 'Clave MQTT rotada', telemetria_desactivada: 'Telemetría desactivada',
+  gpio_configurado: 'GPIO configurado', gpio_editado: 'GPIO modificado', gpio_quitado: 'GPIO quitado', gpio_salida: 'Salida accionada', gpio_entrada: 'Entrada cambió', gpio_contador: 'Contador en cero', sensor_agregado: 'Sensor agregado', sensor_quitado: 'Sensor quitado',
   metrica_nueva: 'Métrica nueva', metrica_cambiada: 'Métrica modificada', metrica_eliminada: 'Métrica borrada', telemetria_limite: 'Límite de métricas',
   mqtt_conectado: 'MQTT conectado', mqtt_rechazado: 'MQTT rechazado', mqtt_topic_denegado: 'Topic MQTT denegado', sesion_iniciada: 'Sesión iniciada', login_fallido: 'Ingreso fallido',
   contrasena_cambiada: 'Contraseña cambiada', '2fa_activado': '2FA activado', '2fa_desactivado': '2FA desactivado',
@@ -1303,6 +1304,7 @@ function renderCitas(list) {
 $('#citas-btn').addEventListener('click', openCitas);
 $('#datacenter-btn').addEventListener('click', () => window.open('datacenter.html', '_blank'));
 $('#telemetria-btn').addEventListener('click', () => window.open('telemetria.html', '_blank'));
+$('#control-btn').addEventListener('click', () => window.open('control.html', '_blank'));
 
 $('#cita-new-form').addEventListener('submit', async (e) => {
   e.preventDefault();

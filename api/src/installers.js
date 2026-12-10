@@ -186,7 +186,7 @@ IIT_AGENTE
   if has_systemd; then
     cat > "$AGENT_UNIT" <<IIT_AGENT_UNIT
 [Unit]
-Description=IIT Tunnel Hub · agente de pantalla ($MACHINE_ID)
+Description=IIT Tunnel Hub · agente del equipo ($MACHINE_ID)
 After=network-online.target
 Wants=network-online.target
 
