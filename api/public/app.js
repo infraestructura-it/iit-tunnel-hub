@@ -526,6 +526,31 @@ async function openDrawer(id) {
 function closeDrawer() { state.openId = null; $('#drawer-wrap').classList.add('hidden'); }
 $('#drawer-wrap').addEventListener('click', (e) => { if (e.target.id === 'drawer-wrap') closeDrawer(); });
 
+/** Cliente y grupo de la máquina. El personal puede moverla de cliente (y con eso de grupo) desde aquí. */
+function clientSection(m) {
+  const gid = groupOf(m);
+  const group = gid ? `<span class="gchip static" style="--g:${esc(groupColor(gid))}"><span class="gdot"></span><span class="gname">${esc(groupName(gid))}</span></span>`
+    : '<span class="dim-note">Sin grupo</span>';
+  if (!isStaff()) {
+    return `<div class="client-line"><span class="c-client">${m.client ? esc(m.client) : 'Sin cliente'}</span>${group}</div>`;
+  }
+  const admin = role() === 'admin';
+  const opts = (admin ? `<option value="" ${m.clientId ? '' : 'selected'}>Sin cliente</option>` : (m.clientId ? '' : '<option value="" selected disabled>Elija un cliente…</option>'))
+    + [...state.clients].sort((a, b) => a.name.localeCompare(b.name, 'es')).map((c) => {
+      const g = state.groups.find((x) => x.id === c.group_id);
+      return `<option value="${esc(c.id)}" ${c.id === m.clientId ? 'selected' : ''}>${esc(c.name)}${g ? ` · ${esc(g.name)}` : ''}</option>`;
+    }).join('')
+    + (admin ? '<option value="__nuevo__">+ Nuevo cliente…</option>' : '');
+  return `<section class="client-box">
+    <h4>Cliente y grupo</h4>
+    <div class="client-line">
+      <select id="m-client" aria-label="Cliente de la máquina">${opts}</select>
+      <span class="client-group" title="El grupo viene del cliente">${group}</span>
+    </div>
+    <div class="hint">La máquina toma el grupo de su cliente. ${admin ? 'Los grupos de cada cliente se cambian en 👥 Usuarios → Clientes.' : ''}</div>
+  </section>`;
+}
+
 async function renderDrawer() {
   const m = state.machines.find((x) => x.id === state.openId);
   if (!m) return closeDrawer();
@@ -547,6 +572,7 @@ async function renderDrawer() {
       <button class="btn icon" data-act="close" title="Cerrar">✕</button>
     </div>
     ${m.description ? `<p style="color:var(--muted);margin-top:0">${esc(m.description)}</p>` : ''}
+    ${clientSection(m)}
     ${isStaff() ? `<div class="actions">
       <button class="btn small" data-act="toggle">${m.enabled ? 'Deshabilitar' : 'Habilitar'}</button>
       <button class="btn small" data-act="alerts" title="Avisar si esta máquina se desconecta">${m.alerts ? '🔔 Alertas activadas' : '🔕 Alertas apagadas'}</button>
@@ -631,6 +657,26 @@ async function renderDrawer() {
   if (isStaff() && typeof aiDrawerSummary === 'function') aiDrawerSummary(m);
 }
 
+$('#drawer').addEventListener('change', async (e) => {
+  const sel = e.target.closest('#m-client');
+  if (!sel) return;
+  const m = state.machines.find((x) => x.id === $('#drawer').dataset.id);
+  if (!m) return;
+  let body;
+  if (sel.value === '__nuevo__') {
+    const name = (prompt('Nombre del cliente nuevo') || '').trim();
+    if (!name) { sel.value = m.clientId || ''; return; }
+    body = { client: name };
+  } else body = sel.value ? { clientId: sel.value } : { client: '' };
+  sel.disabled = true;
+  try {
+    const r = await api('PATCH', `/machines/${encodeURIComponent(m.id)}`, body);
+    toast(r.client ? `Máquina movida al cliente ${r.client}` : 'Máquina sin cliente');
+    sel.blur();
+    await refresh();
+    renderDrawer();
+  } catch (err) { toast(err.message, true); sel.disabled = false; sel.value = m.clientId || ''; }
+});
 $('#drawer').addEventListener('click', async (e) => {
   const m = state.machines.find((x) => x.id === state.openId);
   if (!m) return;
