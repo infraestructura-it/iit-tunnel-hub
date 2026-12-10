@@ -1,6 +1,6 @@
 {
   "name": "iit-tunnel-hub",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Registro y monitoreo de máquinas conectadas por túneles frp — Infraestructura-IT",
   "main": "src/server.js",
   "private": true,

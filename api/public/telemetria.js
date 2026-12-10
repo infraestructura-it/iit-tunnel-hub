@@ -192,7 +192,7 @@ function spark(points, m) {
 }
 
 /** Gráfica grande: banda mín–máx, promedio y líneas de umbral. */
-function bigChart(points, m) {
+function bigChart(points, m, za, zb) {
   if (!points || !points.length) return '<div class="tm-empty">Sin datos en este rango.</div>';
   const W = 900, H = 300, pad = { l: 54, r: 14, t: 14, b: 28 };
   const ths = [['critHigh', '#fb7185'], ['warnHigh', '#fbbf24'], ['warnLow', '#fbbf24'], ['critLow', '#fb7185']].filter(([k]) => m[k] != null);
@@ -200,7 +200,8 @@ function bigChart(points, m) {
   let lo = Math.min(...all), hi = Math.max(...all);
   if (lo === hi) { lo -= 1; hi += 1; }
   const pd = (hi - lo) * 0.08; lo -= pd; hi += pd;
-  const x0 = points[0][0], x1 = Math.max(points[points.length - 1][0], x0 + 60);
+  // Con zoom, el eje X es el tramo elegido (za–zb); sin zoom, el de los datos
+  const x0 = za ?? points[0][0], x1 = Math.max(zb ?? points[points.length - 1][0], x0 + 60);
   const sx = (t) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r);
   const sy = (v) => H - pad.b - ((v - lo) / (hi - lo)) * (H - pad.t - pad.b);
   const grid = [];
@@ -248,12 +249,22 @@ async function drawMetric() {
   try {
     const r = await api('GET', `/telemetry/${encodeURIComponent(d.machineId)}/series?range=${st.mRange}&keys=${encodeURIComponent(m.key)}`);
     const pts = r.series[m.key]?.points || [];
-    $('#tm-m-chart').innerHTML = bigChart(pts, m);
-    if (pts.length) {
-      const avg = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-      $('#tm-m-stats').innerHTML = `<span>Mín <b>${fmt(Math.min(...pts.map((p) => p[2])))}</b></span><span>Prom <b>${fmt(avg)}</b></span><span>Máx <b>${fmt(Math.max(...pts.map((p) => p[3])))}</b></span><span>${pts.length} puntos · cada ${Math.round(r.series[m.key].step / 60)} min</span>`;
-    } else $('#tm-m-stats').innerHTML = '';
-  } catch (e) { $('#tm-m-chart').innerHTML = `<div class="tm-empty">${esc(e.message)}</div>`; }
+    const step = r.series[m.key]?.step || 60;
+    // Gráfica y lecturas del tramo visible; la barra de rango (zoom.js) lo cambia sin volver a consultar
+    const show = (a, b) => {
+      const vis = a == null ? pts : IITZoom.filter(pts, a, b);
+      $('#tm-m-chart').innerHTML = vis.length ? bigChart(vis, m, a, b) : '<div class="tm-empty">Sin datos en este tramo: amplíe la ventana.</div>';
+      if (vis.length) {
+        const avg = vis.reduce((x, p) => x + p[1], 0) / vis.length;
+        $('#tm-m-stats').innerHTML = `<span>Mín <b>${fmt(Math.min(...vis.map((p) => p[2])))}</b></span><span>Prom <b>${fmt(avg)}</b></span><span>Máx <b>${fmt(Math.max(...vis.map((p) => p[3])))}</b></span><span>${vis.length} puntos · cada ${Math.round(step / 60)} min</span>`;
+      } else $('#tm-m-stats').innerHTML = '';
+    };
+    show();
+    $('#tm-m-zoom').innerHTML = '';
+    if (pts.length > 2) {
+      IITZoom.attach($('#tm-m-zoom'), { from: pts[0][0], to: pts[pts.length - 1][0], series: [{ color: '#22d3ee', pts }], onChange: show });
+    }
+  } catch (e) { $('#tm-m-chart').innerHTML = `<div class="tm-empty">${esc(e.message)}</div>`; $('#tm-m-zoom').innerHTML = ''; }
 }
 
 const rangeButtons = (sel, attr) => RANGES.map(([k, l]) => `<button class="btn small ${k === sel ? 'active' : ''}" data-${attr}="${k}" role="tab" aria-selected="${k === sel}">${l}</button>`).join('');

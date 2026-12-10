@@ -38,7 +38,7 @@ const DC = require('./datacenter');
 const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
