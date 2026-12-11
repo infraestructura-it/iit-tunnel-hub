@@ -582,3 +582,6 @@ b.ko { color: var(--red); font-weight: 500; }
 .inc-badge.bad { color: var(--red); border-color: rgba(251,113,133,.4); }
 .inc-badge.warn { color: var(--amber); border-color: rgba(251,191,36,.4); }
 .inc-badge.good { color: var(--green); border-color: rgba(52,245,164,.35); }
+
+/* Volver al panel desde Telemetría, Control y Datacenter (v2.7.1) */
+.volver-panel { text-decoration: none; white-space: nowrap; flex: none; }
