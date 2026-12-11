@@ -40,7 +40,7 @@ const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
 const DD = require('./dc-diagram');
 
-const VERSION = '2.7.0';
+const VERSION = '2.7.1';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------

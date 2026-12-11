@@ -861,6 +861,7 @@ check "el broker escucha solo en 127.0.0.1 y el hub lo publica por stcp (_hub.mq
 check "sin telemetría activa no hay visitante MQTT en los accesos" '! api GET /machines/$TMID/accesos.toml | grep -q iit-mqtt'
 api POST /telemetry/$TMID/credentials > "$WORK/tmcred.json"
 TMPW=$(jq -r .password "$WORK/tmcred.json")
+check "Telemetría, Control y Datacenter tienen el botón para volver al panel" 'for f in telemetria.html control.html datacenter.html; do curl -s "http://127.0.0.1:$PORT/$f" | grep -q "class=\"btn small volver-panel\" href=\"/\"" || exit 1; done'
 check "barra de rango con zoom: el hub sirve zoom.js y lo cargan Telemetría, Datacenter y el panel (SNMP)" '[ "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/zoom.js")" = 200 ] && for f in telemetria.html datacenter.html index.html; do curl -s "http://127.0.0.1:$PORT/$f" | grep -q "src=\"zoom.js\"" || exit 1; done'
 check "activar la telemetría entrega la clave una sola vez" '[ ${#TMPW} -ge 40 ] && [ "$(jq -r .connection.username "$WORK/tmcred.json")" = "$TMID" ] && [ "$(api GET /telemetry/$TMID | jq "has(\"password\")")" = false ]'
 # (la sesión vigente del usuario de cliente es h3; tec1 quedó deshabilitado en la sección 11)
