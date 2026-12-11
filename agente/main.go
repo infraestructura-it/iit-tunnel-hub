@@ -34,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.4.0"
+const version = "1.4.1"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub

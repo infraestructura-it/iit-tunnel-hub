@@ -66,7 +66,7 @@ function rel(ts) {
 const num = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const connected = (d) => d?.agent?.online && d.agent.gpio;
 // versión del agente que trae el panel local (v2.5); con una anterior se ofrece actualizar
-const AGENTE_ACTUAL = '1.4.0';
+const AGENTE_ACTUAL = '1.4.1';
 const verMenor = (a, b) => {
   const x = String(a || '0').split('.').map(Number); const y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i]; }
@@ -451,7 +451,10 @@ function renderLocalStatus() {
   else html = `<span class="tm-dot on"></span> Activo en el equipo · ${l.access === 'red' ? 'red local' : 'solo en la pantalla del equipo'} · ${l.mode === 'lectura' ? 'solo ver' : 'ver y accionar'}${s.sessions ? ` · ${s.sessions} sesión(es)` : ''}`;
   $('#ct-l-status').innerHTML = `<div>${html}</div>${urls.length ? `<div class="ct-l-urls">${urls.map((u) => `<code>${esc(u)}</code><button class="btn small" data-copy="${esc(u)}">Copiar</button>`).join('')}</div>` : ''}`;
   const kurl = `http://127.0.0.1:${port}`;
-  $('#ct-l-kcmd').textContent = `mkdir -p ~/.config/autostart && cat > ~/.config/autostart/iit-panel.desktop <<'EOF'\n[Desktop Entry]\nType=Application\nName=Panel IIT\nExec=chromium --kiosk --noerrdialogs --disable-infobars ${kurl}\nEOF`;
+  const kcmd = `mkdir -p ~/.config/autostart && cat > ~/.config/autostart/iit-panel.desktop <<'EOF'\n[Desktop Entry]\nType=Application\nName=Panel IIT\nExec=chromium --kiosk --noerrdialogs --disable-infobars ${kurl}\nEOF`;
+  $('#ct-l-kcmd').textContent = kcmd;
+  $('#ct-l-kcopy').dataset.copy = kcmd;
+  $('#ct-l-ktest').textContent = `chromium --kiosk ${kurl}`;
   $('#ct-l-kiosk').classList.toggle('hidden', !l.enabled);
 }
 
