@@ -137,11 +137,17 @@
         <div class="error" id="ct-l-error"></div>
         <div class="actions"><div class="spacer"></div><button class="btn primary small" type="submit">Guardar</button></div>
       </form>
-      <details class="ct-help" id="ct-l-kiosk">
-        <summary>Pantalla en modo kiosco (Raspberry Pi OS con escritorio)</summary>
-        <p>Para que la pantalla del tablero abra el panel al encender (en la Raspberry, con el usuario del escritorio; en imágenes antiguas el navegador se llama <code>chromium-browser</code>):</p>
-        <pre id="ct-l-kcmd"></pre>
-      </details>
+      <section class="ct-kiosk" id="ct-l-kiosk">
+        <h4>🖥 Pantalla de la Raspberry en modo kiosco</h4>
+        <p>Para que la pantalla del tablero abra el panel sola al encender: en la Raspberry abra una <b>terminal del escritorio</b> (usuario normal, sin <code>sudo</code>), pegue esto y reinicie.</p>
+        <div class="code-block"><pre id="ct-l-kcmd"></pre><button class="btn primary small" id="ct-l-kcopy" type="button">Copiar</button></div>
+        <ul class="ct-kiosk-tips">
+          <li>Probar sin reiniciar: <code id="ct-l-ktest"></code> · salir con <b>Alt+F4</b>.</li>
+          <li>Que la pantalla no se apague: <code>sudo raspi-config nonint do_blanking 1</code></li>
+          <li>Si no abre, en imágenes antiguas el navegador se llama <code>chromium-browser</code>.</li>
+          <li>Quitar el kiosco: <code>rm ~/.config/autostart/iit-panel.desktop</code></li>
+        </ul>
+      </section>
     </div>
   </div>
 

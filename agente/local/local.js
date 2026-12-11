@@ -4,7 +4,8 @@
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const ICON = { contacto: '⏺', puerta: '🚪', movimiento: '👁', alarma: '🔔', boton: '🔘', nivel: '💧' };
+// símbolos de las fuentes básicas (la Raspberry suele no tener fuente de emojis)
+const ICON = { contacto: '◉', puerta: '▯', movimiento: '◎', alarma: '⚠', boton: '●', nivel: '≋' };
 const CAMPOS = { temperatura: ['Temperatura', '°C'], humedad: ['Humedad', '%'], presion: ['Presión', 'hPa'], luz: ['Luz', 'lx'] };
 const st = { d: null, pin: '', ocupado: new Set(), conPin: true };
 
@@ -45,7 +46,7 @@ function mostrarLogin(equipo) {
 }
 function dibujarPin() { $('#pin-dots').innerHTML = '<i></i>'.repeat(st.pin.length); }
 $('#teclado').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'OK']
-  .map((k) => `<button data-k="${k}" class="${k === 'OK' ? 'ok' : ''}">${k}</button>`).join('');
+  .map((k) => `<button data-k="${k}" class="${k === 'OK' ? 'ok' : ''}" ${k === '⌫' ? 'aria-label="Borrar"' : ''}>${k === '⌫' ? '←' : k}</button>`).join('');
 $('#teclado').addEventListener('click', async (e) => {
   const k = e.target.closest('[data-k]')?.dataset.k;
   if (!k) return;
@@ -115,7 +116,7 @@ function dibujar() {
       <div><div class="nombre">${ICON[p.tipo] || '⏺'} ${esc(p.nombre)}</div><div class="valor">${esc(texto(p, p.v))}</div><div class="meta">GPIO ${p.pin} · ${hace(p.t)}</div></div>
     </div>`).join('') || '<div class="vacio">Sin entradas configuradas.</div>';
   $('#sec-cont').classList.toggle('hidden', !cnts.length);
-  $('#contadores').innerHTML = cnts.map((p) => `<div class="card contador"><span class="nombre">∑ ${esc(p.nombre)}</span>
+  $('#contadores').innerHTML = cnts.map((p) => `<div class="card contador"><span class="nombre">Σ ${esc(p.nombre)}</span>
       <span class="valor">${num(p.total, 3)}<small>${esc(p.unidad || '')}</small></span><span class="meta">${num(p.pulsos || 0, 0)} pulsos · GPIO ${p.pin}</span></div>`).join('');
   $('#sec-sens').classList.toggle('hidden', !d.sensores.length);
   $('#sensores').innerHTML = d.sensores.map((s) => `<div class="card sensor"><span class="nombre">${esc(s.nombre)}</span>

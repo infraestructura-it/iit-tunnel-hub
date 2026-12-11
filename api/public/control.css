@@ -123,3 +123,11 @@
 #ct-local-form .actions { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
 .btn.ct-on { border-color: var(--green); color: var(--green); }
 .tm-dot.wait { background: var(--cyan); opacity: .6; }
+
+/* Kiosco (v2.5.2): a la vista, con copiar */
+.ct-kiosk { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; font-size: 13px; color: var(--muted); }
+.ct-kiosk h4 { margin: 0 0 6px; color: var(--text); font-size: 14px; }
+.ct-kiosk .code-block { display: flex; gap: 8px; align-items: flex-start; }
+.ct-kiosk pre { flex: 1; margin: 0; background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; color: var(--text); font-size: 12px; }
+.ct-kiosk-tips { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.ct-kiosk-tips code { color: var(--cyan); }

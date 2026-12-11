@@ -474,8 +474,8 @@ type pinLocal struct {
 	Tipo      string  `json:"tipo"`
 	V         *int    `json:"v"`
 	T         int64   `json:"t,omitempty"`
-	Total     float64 `json:"total,omitempty"`
-	Pulsos    uint64  `json:"pulsos,omitempty"`
+	Total     float64 `json:"total"`
+	Pulsos    uint64  `json:"pulsos"`
 	Unidad    string  `json:"unidad,omitempty"`
 	TextoOn   string  `json:"textoOn,omitempty"`
 	TextoOff  string  `json:"textoOff,omitempty"`
