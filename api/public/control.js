@@ -65,6 +65,14 @@ function rel(ts) {
 }
 const num = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const connected = (d) => d?.agent?.online && d.agent.gpio;
+// versión del agente que trae el panel local (v2.5); con una anterior se ofrece actualizar
+const AGENTE_ACTUAL = '1.4.0';
+const verMenor = (a, b) => {
+  const x = String(a || '0').split('.').map(Number); const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i]; }
+  return false;
+};
+const viejo = (d) => d?.agent?.online && verMenor(d.agent.version, AGENTE_ACTUAL);
 const stateTxt = (p, v) => {
   if (v == null) return 'sin dato';
   const pulso = p.mode === 'salida' && p.kind === 'pulsador';
@@ -153,6 +161,7 @@ function renderMain() {
       ${canCfg() && (on || d.local?.enabled) ? `<button class="btn small ${d.local?.enabled ? 'ct-on' : ''}" data-act="local" title="Panel local en el equipo">🖥 Panel local${d.local?.enabled ? ' · ' + (d.local.status?.active ? 'activo' : d.local.status?.error ? 'con error' : 'encendido') : ''}</button>` : ''}
       ${(d.pins.length || d.sensors.length) && role() !== 'cliente' ? `<a class="btn small" href="telemetria.html?m=${encodeURIComponent(d.machineId)}" target="_blank" rel="noopener">📈 Gráficas</a>` : ''}
       ${role() === 'admin' && !on ? '<button class="btn primary small" data-act="install">Instalar en el equipo</button>' : ''}
+      ${role() === 'admin' && on && viejo(d) ? `<button class="btn primary small" data-act="install" title="El agente ${esc(d.agent.version)} no tiene el panel local">⬆ Actualizar agente a ${AGENTE_ACTUAL}</button>` : ''}
     </div>
   </div>`;
   if (!on && !d.pins.length && !d.sensors.length) {
@@ -436,6 +445,7 @@ function renderLocalStatus() {
   const urls = !l.enabled ? [] : l.access === 'red' ? (s?.ips || []).map((ip) => `http://${ip}:${port}`) : [`http://127.0.0.1:${port}`];
   let html;
   if (!l.enabled) html = '<span class="tm-dot off"></span> Apagado';
+  else if (!s && viejo(st.d)) html = `<span class="tm-dot stale"></span> <b>El agente del equipo es ${esc(st.d.agent.version)}</b> y el panel local necesita ${AGENTE_ACTUAL}. ${role() === 'admin' ? '<button class="btn small primary" data-act="install">⬆ Actualizar agente</button>' : 'Pida a un administrador que lo actualice.'}`;
   else if (!s) html = `<span class="tm-dot wait"></span> Encendido · esperando que el equipo lo confirme${connected(st.d) ? '' : ' (el equipo no está conectado: lo aplicará al reconectarse)'}`;
   else if (s.error) html = `<span class="tm-dot stale"></span> <b>No arrancó:</b> ${esc(s.error)}`;
   else html = `<span class="tm-dot on"></span> Activo en el equipo · ${l.access === 'red' ? 'red local' : 'solo en la pantalla del equipo'} · ${l.mode === 'lectura' ? 'solo ver' : 'ver y accionar'}${s.sessions ? ` · ${s.sessions} sesión(es)` : ''}`;
@@ -483,15 +493,15 @@ async function openInstall() {
     <div class="code-block big"><pre>${esc(cmd)}</pre><button class="btn primary small" data-copy="${esc(cmd)}">Copiar</button></div>
     <div class="hint">Código de un solo uso · vence en 30 min${r.loopback ? ' · ⚠ el hub se abrió por 127.0.0.1: el equipo no lo va a alcanzar' : ''}</div>
     <div class="tm-one-step"><span>2</span>Listo. Reinstala el túnel del equipo y deja el agente <b>iit-agente 1.3</b> como servicio (con permisos sobre los GPIO). Luego asigne cada pin desde el cabezal.</div>
-    <div class="tm-one-status" id="ct-i-status"><span class="tm-dot wait"></span> Esperando que el agente se conecte…</div>
+    <div class="tm-one-status" id="ct-i-status"><span class="tm-dot wait"></span> Esperando que el agente ${AGENTE_ACTUAL} se conecte…</div>
   </div>`;
   st.inst = setInterval(async () => {
     if ($('#ct-inst-modal').classList.contains('hidden')) return clearInterval(st.inst);
     try {
       const x = await api('GET', `/control/${encodeURIComponent(d.machineId)}`);
-      if (connected(x)) {
+      if (connected(x) && !verMenor(x.agent.version, AGENTE_ACTUAL)) {
         clearInterval(st.inst);
-        $('#ct-i-status').innerHTML = `<span class="tm-dot on"></span> <b>¡Agente conectado!</b> ${esc(x.chip?.modelo || '')} <button class="btn small primary" data-close>Configurar pines</button>`;
+        $('#ct-i-status').innerHTML = `<span class="tm-dot on"></span> <b>¡Agente ${esc(x.agent.version)} conectado!</b> ${esc(x.chip?.modelo || '')} <button class="btn small primary" data-close>Listo</button>`;
         refresh(true);
       }
     } catch {}
@@ -541,7 +551,7 @@ document.addEventListener('click', async (e) => {
   }
   const act = t.closest('[data-act]')?.dataset.act;
   if (act === 'sensors' || act === 'rescan') return openSensors();
-  if (act === 'install') return openInstall();
+  if (act === 'install') { $('#ct-local-modal').classList.add('hidden'); return openInstall(); }
   if (act === 'local') return openLocal();
 });
 
