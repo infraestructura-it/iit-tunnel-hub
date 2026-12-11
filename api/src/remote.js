@@ -76,7 +76,7 @@ class RemoteService {
         try { this.onAgentHello?.(machineId); } catch (e) { this.log.error?.(`agente (hola): ${e.message}`); }
         return;
       }
-      if (m && (m.type === 'gpio_estado' || m.type === 'gpio_evento') && !m.id) {
+      if (m && (m.type === 'gpio_estado' || m.type === 'gpio_evento' || m.type === 'gpio_local') && !m.id) {
         // Límite por agente: 20 mensajes por segundo (una entrada con rebote mal configurado no satura el hub)
         const t = Date.now();
         if (t - (a.gpioWin || 0) >= 1000) { a.gpioWin = t; a.gpioN = 0; }

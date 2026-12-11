@@ -65,7 +65,11 @@ function rel(ts) {
 }
 const num = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const connected = (d) => d?.agent?.online && d.agent.gpio;
-const stateTxt = (p, v) => (v == null ? 'sin dato' : v ? p.onText || (p.mode === 'salida' ? 'Encendida' : 'Activa') : p.offText || (p.mode === 'salida' ? 'Apagada' : 'Inactiva'));
+const stateTxt = (p, v) => {
+  if (v == null) return 'sin dato';
+  const pulso = p.mode === 'salida' && p.kind === 'pulsador';
+  return v ? p.onText || (pulso ? 'Pulsando' : p.mode === 'salida' ? 'Encendida' : 'Activa') : p.offText || (pulso ? 'En reposo' : p.mode === 'salida' ? 'Apagada' : 'Inactiva');
+};
 
 // ---------- carga ----------
 
@@ -146,6 +150,7 @@ function renderMain() {
     </div>
     <div class="actions">
       ${canCfg() && on ? '<button class="btn small" data-act="sensors">＋ Sensores</button>' : ''}
+      ${canCfg() && (on || d.local?.enabled) ? `<button class="btn small ${d.local?.enabled ? 'ct-on' : ''}" data-act="local" title="Panel local en el equipo">🖥 Panel local${d.local?.enabled ? ' · ' + (d.local.status?.active ? 'activo' : d.local.status?.error ? 'con error' : 'encendido') : ''}</button>` : ''}
       ${(d.pins.length || d.sensors.length) && role() !== 'cliente' ? `<a class="btn small" href="telemetria.html?m=${encodeURIComponent(d.machineId)}" target="_blank" rel="noopener">📈 Gráficas</a>` : ''}
       ${role() === 'admin' && !on ? '<button class="btn primary small" data-act="install">Instalar en el equipo</button>' : ''}
     </div>
@@ -405,6 +410,62 @@ $('#ct-sens-form').addEventListener('submit', (e) => {
   addSensor(f.kind.value, f.address.value.trim(), 1, f.name.value.trim());
 });
 
+// ---------- panel local del equipo ----------
+
+function openLocal() {
+  const d = st.d; const l = d.local || {};
+  $('#ct-l-sub').innerHTML = `${esc(d.name)} · <code>${esc(d.machineId)}</code>`;
+  const f = $('#ct-local-form');
+  f.reset();
+  f.enabled.checked = !!l.enabled;
+  f.access.value = l.access || 'equipo';
+  f.mode.value = l.mode || 'control';
+  f.port.value = l.port || 8085;
+  f.pin.value = '';
+  $('#ct-l-error').textContent = '';
+  renderLocalStatus();
+  $('#ct-local-modal').classList.remove('hidden');
+}
+
+function renderLocalStatus() {
+  const l = st.d?.local || {};
+  const s = l.status;
+  const port = l.port || 8085;
+  $('#ct-l-pinset').textContent = l.pinSet ? '🔑 PIN definido' : 'Sin PIN';
+  $('#ct-l-nopin').classList.toggle('hidden', !l.pinSet);
+  const urls = !l.enabled ? [] : l.access === 'red' ? (s?.ips || []).map((ip) => `http://${ip}:${port}`) : [`http://127.0.0.1:${port}`];
+  let html;
+  if (!l.enabled) html = '<span class="tm-dot off"></span> Apagado';
+  else if (!s) html = `<span class="tm-dot wait"></span> Encendido · esperando que el equipo lo confirme${connected(st.d) ? '' : ' (el equipo no está conectado: lo aplicará al reconectarse)'}`;
+  else if (s.error) html = `<span class="tm-dot stale"></span> <b>No arrancó:</b> ${esc(s.error)}`;
+  else html = `<span class="tm-dot on"></span> Activo en el equipo · ${l.access === 'red' ? 'red local' : 'solo en la pantalla del equipo'} · ${l.mode === 'lectura' ? 'solo ver' : 'ver y accionar'}${s.sessions ? ` · ${s.sessions} sesión(es)` : ''}`;
+  $('#ct-l-status').innerHTML = `<div>${html}</div>${urls.length ? `<div class="ct-l-urls">${urls.map((u) => `<code>${esc(u)}</code><button class="btn small" data-copy="${esc(u)}">Copiar</button>`).join('')}</div>` : ''}`;
+  const kurl = `http://127.0.0.1:${port}`;
+  $('#ct-l-kcmd').textContent = `mkdir -p ~/.config/autostart && cat > ~/.config/autostart/iit-panel.desktop <<'EOF'\n[Desktop Entry]\nType=Application\nName=Panel IIT\nExec=chromium --kiosk --noerrdialogs --disable-infobars ${kurl}\nEOF`;
+  $('#ct-l-kiosk').classList.toggle('hidden', !l.enabled);
+}
+
+async function saveLocal(extra = {}) {
+  const f = $('#ct-local-form');
+  const body = { enabled: f.enabled.checked, access: f.access.value, mode: f.mode.value, port: f.port.value || 8085, ...extra };
+  if (f.pin.value.trim() && extra.pin === undefined) body.pin = f.pin.value.trim();
+  try {
+    st.d.local = await api('PUT', `/control/${encodeURIComponent(st.d.machineId)}/local`, body);
+    f.pin.value = '';
+    $('#ct-l-error').textContent = '';
+    toast(body.enabled ? 'Panel local guardado: el equipo lo aplica en segundos' : 'Panel local apagado');
+    renderLocalStatus();
+    // el equipo confirma en su próximo informe
+    setTimeout(async () => { await loadDevice().catch(() => {}); if (!$('#ct-local-modal').classList.contains('hidden')) renderLocalStatus(); }, 2500);
+  } catch (e) { $('#ct-l-error').textContent = e.message; }
+}
+
+$('#ct-local-form').addEventListener('submit', (e) => { e.preventDefault(); saveLocal(); });
+$('#ct-l-nopin').addEventListener('click', () => {
+  if (!confirm('¿Quitar el PIN? Solo se permite con acceso "solo en la pantalla del equipo".')) return;
+  saveLocal({ pin: null });
+});
+
 // ---------- instalar con un comando ----------
 
 async function openInstall() {
@@ -481,6 +542,7 @@ document.addEventListener('click', async (e) => {
   const act = t.closest('[data-act]')?.dataset.act;
   if (act === 'sensors' || act === 'rescan') return openSensors();
   if (act === 'install') return openInstall();
+  if (act === 'local') return openLocal();
 });
 
 document.addEventListener('keydown', (e) => {

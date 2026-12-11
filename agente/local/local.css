@@ -1,0 +1,66 @@
+/* Panel local del agente (v1.4): pantalla táctil del tablero. Estética IIT oscura. */
+:root { --bg: #080b10; --panel: #101722; --panel2: #141d2b; --line: #1e2a3b; --line2: #2a3a52; --text: #d7e2f0; --muted: #7d8ca3; --dim: #4f5d73;
+  --cyan: #22d3ee; --green: #34f5a4; --purple: #a78bfa; --amber: #fbbf24; --red: #fb7185; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; }
+body { background: radial-gradient(1000px 500px at 85% -10%, rgba(34,211,238,.07), transparent 60%), var(--bg); color: var(--text);
+  font: 16px/1.45 ui-monospace, 'DM Mono', 'Space Mono', monospace; min-height: 100vh; user-select: none; }
+.hidden { display: none !important; }
+.bar { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+.brand { font-weight: 800; font-size: 18px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand span { color: var(--cyan); }
+.estado { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
+.dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.dot.off { background: var(--amber); }
+.hora { font-size: 15px; color: var(--muted); }
+.salir { background: none; border: 1px solid var(--line2); color: var(--text); border-radius: 10px; font-size: 18px; padding: 6px 12px; cursor: pointer; }
+main { padding: 18px 20px 40px; }
+h2 { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 18px 0 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.vacio { color: var(--dim); font-size: 14px; }
+.aviso { border: 1px solid var(--amber); color: var(--amber); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
+.card .nombre { font-size: 15px; color: var(--muted); }
+.card .valor { font-weight: 800; font-size: 26px; }
+.card .meta { font-size: 12px; color: var(--dim); margin-top: auto; }
+.card .err { font-size: 12px; color: var(--red); }
+/* salidas: toda la tarjeta es el botón */
+button.card.salida { text-align: left; font: inherit; color: inherit; cursor: pointer; border-left: 5px solid var(--line2); transition: border-color .15s, background .15s, transform .08s; }
+button.card.salida:active { transform: scale(.98); }
+button.card.salida.on { border-left-color: var(--cyan); background: color-mix(in srgb, var(--cyan) 9%, var(--panel)); }
+button.card.salida.on .valor { color: var(--cyan); }
+button.card.salida:disabled { cursor: default; opacity: .55; }
+button.card.salida.ocupado { opacity: .6; }
+.card .accion { font-size: 13px; color: var(--cyan); }
+.card.entrada { flex-direction: row; align-items: center; gap: 14px; }
+.led { width: 26px; height: 26px; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line2); flex: none; }
+.led.on { background: var(--green); border-color: var(--green); box-shadow: 0 0 14px var(--green); }
+.card.entrada.on .valor { color: var(--green); }
+.card.contador { border-top: 3px solid var(--purple); }
+.card.sensor { border-top: 3px solid var(--green); }
+.fila { display: flex; justify-content: space-between; align-items: baseline; }
+.fila span { color: var(--muted); font-size: 13px; }
+.fila b { font-size: 24px; }
+.fila small, .valor small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+/* PIN */
+.login { max-width: 360px; margin: 6vh auto; text-align: center; padding: 0 20px; }
+.login h1 { font-size: 24px; margin-bottom: 4px; }
+.login p { color: var(--muted); margin-top: 0; }
+.pin { display: flex; justify-content: center; gap: 12px; margin: 22px 0; min-height: 18px; }
+.pin i { width: 16px; height: 16px; border-radius: 50%; background: var(--cyan); }
+.teclado { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.teclado button { font: 700 24px ui-monospace, monospace; color: var(--text); background: var(--panel); border: 1px solid var(--line2); border-radius: 16px; height: 68px; cursor: pointer; }
+.teclado button:active { background: var(--panel2); }
+.teclado .ok { color: var(--bg); background: var(--cyan); border-color: var(--cyan); }
+.error { color: var(--red); min-height: 22px; margin-top: 14px; }
+/* diálogos */
+.overlay { position: fixed; inset: 0; background: rgba(3,5,8,.75); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.dialogo { background: var(--panel); border: 1px solid var(--line2); border-radius: 18px; padding: 24px; max-width: 420px; width: 100%; }
+.dialogo h2 { color: var(--text); font-size: 20px; letter-spacing: 0; text-transform: none; margin: 0 0 8px; }
+.botones { display: flex; gap: 12px; justify-content: flex-end; margin-top: 18px; }
+.btn { font: 600 16px ui-monospace, monospace; padding: 14px 20px; border-radius: 12px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); cursor: pointer; }
+.btn.primario { background: var(--cyan); color: var(--bg); border-color: var(--cyan); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line2); padding: 12px 18px; border-radius: 12px; z-index: 30; }
+.toast.err { border-color: var(--red); color: var(--red); }
+@media (max-width: 520px) { .grid { grid-template-columns: 1fr 1fr; gap: 10px; } .card .valor { font-size: 20px; } .hora { display: none; } }

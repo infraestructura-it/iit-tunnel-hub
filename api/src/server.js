@@ -39,7 +39,7 @@ const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -1306,7 +1306,22 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     mustControl();
     const m = mustMachine(p.id, ctx);
     const pin = await ctl(() => control.resetCount(m.id, Number(p.pin)));
+    control.push(m.id); // el panel local muestra el mismo total
     return [200, control.pinView(m.id, pin)];
+  });
+
+  // Panel local del agente (v2.5): lo enciende y ajusta el personal; el PIN nunca se devuelve
+  route('PUT', '/api/control/:id/local', async (req, p, ctx) => {
+    mustControl();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const prev = control.panel(m.id);
+    const l = await ctl(() => CT.normalizeLocal(body, prev));
+    control.savePanel(m.id, l);
+    control.push(m.id);
+    const pinTxt = body.pin === null ? ' · PIN quitado' : body.pin ? ' · PIN cambiado' : '';
+    store.event(m.id, 'panel_local', l.enabled ? `encendido · puerto ${l.port} · ${l.access === 'red' ? 'red local' : 'solo en el equipo'} · ${l.mode}${pinTxt}` : `apagado${pinTxt}`, 0);
+    return [200, control.panelView(m.id)];
   });
 
   route('POST', '/api/control/:id/scan', async (_req, p, ctx) => {
@@ -1332,7 +1347,9 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     if (!prev) throw new M.HttpError(404, `no existe el sensor "${p.sid}"`);
     const body = await readJson(req);
     const s = await ctl(() => CT.normalizeSensor(body, prev));
-    return [200, control.sensorView(m.id, control.renameSensor(m.id, prev.id, s.name))];
+    const out = control.sensorView(m.id, control.renameSensor(m.id, prev.id, s.name));
+    control.push(m.id);
+    return [200, out];
   });
 
   route('DELETE', '/api/control/:id/sensors/:sid', async (_req, p, ctx) => {

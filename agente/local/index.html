@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Control local · IIT</title>
+  <link rel="stylesheet" href="local.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">IIT <span>//</span> <b id="equipo">Control local</b></div>
+    <div class="estado"><span class="dot" id="hub-dot"></span><span id="hub-txt">…</span></div>
+    <div class="hora" id="hora"></div>
+    <button class="salir hidden" id="salir" title="Bloquear">🔒</button>
+  </header>
+
+  <!-- PIN -->
+  <section id="login" class="login hidden">
+    <h1 id="login-equipo">Control local</h1>
+    <p>Ingrese el PIN para operar el tablero</p>
+    <div class="pin" id="pin-dots"></div>
+    <div class="teclado" id="teclado"></div>
+    <div class="error" id="login-error"></div>
+  </section>
+
+  <main id="main" class="hidden">
+    <div class="aviso hidden" id="aviso"></div>
+    <section><h2>Salidas</h2><div class="grid" id="salidas"></div></section>
+    <section><h2>Entradas</h2><div class="grid" id="entradas"></div></section>
+    <section id="sec-cont"><h2>Contadores</h2><div class="grid" id="contadores"></div></section>
+    <section id="sec-sens"><h2>Sensores</h2><div class="grid" id="sensores"></div></section>
+  </main>
+
+  <div class="overlay hidden" id="confirmar">
+    <div class="dialogo">
+      <h2 id="cf-titulo"></h2>
+      <p id="cf-texto"></p>
+      <div class="botones"><button class="btn" id="cf-no">Cancelar</button><button class="btn primario" id="cf-si">Confirmar</button></div>
+    </div>
+  </div>
+  <div class="toast hidden" id="toast"></div>
+  <script src="local.js"></script>
+</body>
+</html>

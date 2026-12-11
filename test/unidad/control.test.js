@@ -91,7 +91,7 @@ test('configuración al agente y estado → valores, telemetría y alertas', asy
   const cfg = sent.at(-1);
   assert.equal(cfg.type, 'gpio_config');
   assert.deepEqual(cfg.gpio.pines.map((p) => [p.pin, p.modo]), [[17, 'salida'], [22, 'contador'], [27, 'entrada']]);
-  assert.deepEqual(cfg.gpio.sensores, [{ id: 'rack', tipo: 'bme280', dir: '0x76', bus: 1 }]);
+  assert.deepEqual(cfg.gpio.sensores, [{ id: 'rack', tipo: 'bme280', dir: '0x76', bus: 1, nombre: 'Rack' }]);
 
   // primer estado: no es un cambio (sin alerta)
   svc.onAgentMessage('pi', { type: 'gpio_estado', gpio: { pines: { 17: { v: 0 }, 27: { v: 0 }, 22: { v: 0, n: 1500 } }, sensores: { rack: { temperatura: 24.5, humedad: 40, presion: 1006 } } } });
@@ -171,4 +171,45 @@ test('sin capacidad gpio el hub ignora los mensajes del agente', () => {
   svc.onAgentMessage('pi', { type: 'gpio_estado', gpio: { pines: { 17: { v: 1 } } } });
   assert.equal(ingested.length, 0);
   assert.equal(svc.push('pi'), false);
+});
+
+test('panel local: PIN como PBKDF2, reglas de acceso y configuración al agente sin el PIN', () => {
+  const crypto = require('node:crypto');
+  assert.throws(() => CT.normalizeLocal({ enabled: true, access: 'red' }), /exige un PIN/);
+  assert.throws(() => CT.normalizeLocal({ enabled: true, pin: '12' }), /4 y 12 dígitos/);
+  assert.throws(() => CT.normalizeLocal({ enabled: true, pin: 'abcd' }), /dígitos/);
+  assert.throws(() => CT.normalizeLocal({ enabled: true, port: 80 }), /puerto/);
+  const kiosk = CT.normalizeLocal({ enabled: true });
+  assert.deepEqual([kiosk.access, kiosk.mode, kiosk.port, kiosk.pin.hash], ['equipo', 'control', 8085, null]);
+  const l = CT.normalizeLocal({ enabled: true, access: 'red', pin: '246810', mode: 'lectura', port: 9090 });
+  assert.equal(l.pin.hash, crypto.pbkdf2Sync('246810', Buffer.from(l.pin.salt, 'hex'), l.pin.iter, 32, 'sha256').toString('hex'));
+  // conservar el PIN al editar; quitarlo con null (solo si no es acceso por red)
+  const prev = { enabled: 1, port: 9090, access: 'red', mode: 'lectura', pin_salt: l.pin.salt, pin_hash: l.pin.hash, pin_iter: l.pin.iter };
+  assert.equal(CT.normalizeLocal({ mode: 'control' }, prev).pin.hash, l.pin.hash);
+  assert.throws(() => CT.normalizeLocal({ pin: null }, prev), /exige un PIN/);
+  assert.equal(CT.normalizeLocal({ pin: null, access: 'equipo' }, prev).pin.hash, null);
+
+  const { svc, sent, events } = setup();
+  svc.savePin('pi', CT.normalizePin(17, { mode: 'salida', name: 'Bomba', onText: 'Encendida', kind: 'pulsador', pulseMs: 300 }));
+  svc.savePin('pi', CT.normalizePin(22, { mode: 'contador', name: 'Medidor', factor: 1000, unit: 'kWh' }));
+  svc.savePanel('pi', l);
+  svc.push('pi');
+  const cfg = sent.at(-1).gpio;
+  assert.equal(cfg.equipo, 'Pi oficina');
+  assert.deepEqual(cfg.local, { activo: true, puerto: 9090, acceso: 'red', modo: 'lectura', sal: l.pin.salt, hash: l.pin.hash, iter: 60000 });
+  assert.ok(!JSON.stringify(cfg).includes('246810'), 'el PIN no viaja al agente');
+  const p17 = cfg.pines.find((p) => p.pin === 17);
+  assert.deepEqual([p17.nombre, p17.tipo, p17.pulsoMs, p17.textoOn], ['Bomba', 'pulsador', 300, 'Encendida']);
+  assert.deepEqual([cfg.pines.find((p) => p.pin === 22).factor, cfg.pines.find((p) => p.pin === 22).unidad], [1000, 'kWh']);
+  // vista del personal: sin sal ni hash
+  const v = svc.panelView('pi');
+  assert.deepEqual(Object.keys(v).sort(), ['access', 'enabled', 'mode', 'pinSet', 'port', 'status']);
+  // acciones del panel local quedan en la actividad (y las tardías con su hora)
+  svc.onAgentMessage('pi', { type: 'gpio_local', gpio: { pin: 17, accion: 'pulso', valor: 0, ip: '192.168.1.40', ts: Math.floor(Date.now() / 1000) } });
+  assert.ok(events.some((e) => e.kind === 'gpio_local' && /Bomba \(GPIO 17\) → pulso · panel local 192\.168\.1\.40$/.test(e.detail)));
+  svc.onAgentMessage('pi', { type: 'gpio_local', gpio: { pin: 17, accion: 'set', valor: 1, ip: '<x>', ts: Math.floor(Date.now() / 1000) - 3600 } });
+  assert.ok(events.some((e) => e.kind === 'gpio_local' && /Encendida · panel local \? · hecho .* sin conexión/.test(e.detail)));
+  svc.savePanel('pi', CT.normalizeLocal({ enabled: false }, svc.panel('pi')));
+  svc.push('pi');
+  assert.deepEqual(sent.at(-1).gpio.local, { activo: false });
 });

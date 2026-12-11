@@ -690,6 +690,23 @@ if [ -x "$AGENTE" ]; then
   check "los sensores informan (DS18B20 21,4 °C; BME280 25,1 °C y 1006,5 hPa)" 'wait_for_long "[ \"\$(sensvals)\" = \"21.4|25.1,1006.5\" ]"'
   check "las lecturas quedan en Telemetría con nombre y unidad" '[ "$(api GET /telemetry/remota | jq -r ".metrics[] | select(.key==\"control.rack.temperatura\") | .label + \"|\" + .unit")" = "Rack · Temperatura|°C" ] && api GET /telemetry/remota | jq -e "any(.metrics[]; .key==\"control.gpio22.total\")" >/dev/null'
   check "el agente guarda la configuración local (600) para arrancar sin hub" '[ "$(stat -c %a "$WORK/gpio-estado.json")" = 600 ] && [ "$(cachepins)" = "17,18,22,27" ]'
+  # Panel local del agente (v2.5): lo gobierna el hub; PIN como PBKDF2, sesión, modo lectura y auditoría
+  LOC=http://127.0.0.1:18095
+  lcurl() { curl -s -b "$WORK/local.jar" -c "$WORK/local.jar" -H "X-Requested-With: iit-local" -H "Content-Type: application/json" "$@"; }
+  lcode() { lcurl -o /dev/null -w "%{http_code}" "$@"; }
+  localst() { api GET /control/remota | jq -r ".local.status.active // false"; }
+  check "panel local desde la red sin PIN → 400" '[ "$(api PUT /control/remota/local -o /dev/null -w "%{http_code}" -d "{\"enabled\":true,\"access\":\"red\",\"port\":18095}")" = 400 ]'
+  api PUT /control/remota/local -d '{"enabled":true,"access":"equipo","port":18095,"pin":"2468"}' >/dev/null
+  check "el hub enciende el panel local y el equipo lo confirma" 'wait_for "[ \"\$(localst)\" = true ]" && [ "$(api GET /control/remota | jq -r ".local | [.pinSet, has(\"pin_hash\")] | map(tostring) | join(\",\")")" = "true,false" ]'
+  check "panel local: sin PIN no muestra nada; PIN errado → 401" '[ "$(lcurl $LOC/api/estado | jq -r .error)" = pin ] && [ "$(lcode -X POST $LOC/api/entrar -d "{\"pin\":\"1111\"}")" = 401 ]'
+  check "panel local: con el PIN muestra los nombres que puso el hub" '[ "$(lcode -X POST $LOC/api/entrar -d "{\"pin\":\"2468\"}")" = 200 ] && [ "$(lcurl $LOC/api/estado | jq -r ".pines[] | select(.pin==17) | .nombre")" = "Relé bomba" ]'
+  check "accionar desde el panel local cambia la salida y queda en la actividad del hub" '[ "$(lcurl -X POST $LOC/api/accion -d "{\"pin\":17,\"accion\":\"set\",\"valor\":1}" | jq -r .valor)" = 1 ] && wait_for "[ \"\$(pinval 17 value)\" = 1 ]" && wait_for "api GET \"/events?machine=remota\" | jq -e \"any(.[]; .kind==\\\"gpio_local\\\" and (.detail|test(\\\"panel local 127.0.0.1\\\")))\" >/dev/null"'
+  check "sin la cabecera del panel (CSRF) la orden se rechaza" '[ "$(curl -s -o /dev/null -w "%{http_code}" -b "$WORK/local.jar" -X POST $LOC/api/accion -d "{\"pin\":17,\"accion\":\"set\",\"valor\":0}")" = 403 ]'
+  api PUT /control/remota/local -d '{"mode":"lectura"}' >/dev/null
+  check "el hub pasa el panel a solo lectura: el equipo ya no acciona" 'wait_for "[ \"\$(lcode -X POST $LOC/api/accion -d "{\\\"pin\\\":17,\\\"accion\\\":\\\"set\\\",\\\"valor\\\":0}")\" = 403 ]" && [ "$(pinval 17 value)" = 1 ]'
+  api PUT /control/remota/local -d '{"enabled":false}' >/dev/null
+  check "apagar el panel desde el hub cierra el puerto en el equipo" 'wait_for "! curl -s -m 1 -o /dev/null $LOC/"'
+  api POST /control/remota/pins/17/set -d '{"value":0}' >/dev/null
   api POST /machines -d '{"name":"Pi hotel","id":"pi-hotel","clientId":"hotel-sur","services":[]}' >/dev/null
   api PUT /control/pi-hotel/pins/17 -d '{"mode":"salida","name":"Luz lobby"}' >/dev/null
   check "el cliente no ve equipos ajenos ni configura; accionar lo suyo sí pasa el permiso" '[ "$(scode h3 GET /control/remota)" = 404 ] && [ "$(sapi h3 GET /control | jq -r "[.[].machineId] | join(\",\")")" = pi-hotel ] && [ "$(scode h3 PUT /control/pi-hotel/pins/17 -d "{\"mode\":\"entrada\"}")" = 403 ] && [ "$(sapi h3 POST /control/pi-hotel/pins/17/set -d "{\"value\":1}" | jq -r .error)" = "el equipo no está conectado (agente fuera de línea)" ] && [ "$(sapi h3 GET /control/pi-hotel | jq "[.canConfigure, (.pins[0] | has(\"pull\"))] | map(tostring) | join(\",\")" -r)" = false,false ]'
