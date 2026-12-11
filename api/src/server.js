@@ -39,7 +39,7 @@ const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
