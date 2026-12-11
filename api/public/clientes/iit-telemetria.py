@@ -150,6 +150,60 @@ def cpu_pct():
     return round(100.0 * (1 - di / dt), 1) if dt > 0 else None
 
 
+_VCGENCMD = None
+
+
+def _vcgencmd(*args):
+    """Salida de vcgencmd (Raspberry Pi OS) o None si no existe / falla."""
+    global _VCGENCMD
+    if _VCGENCMD is None:
+        _VCGENCMD = shutil.which('vcgencmd') or ''
+    if not _VCGENCMD:
+        return None
+    try:
+        r = subprocess.run([_VCGENCMD] + list(args), capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def parse_volts(s):
+    """'volt=0.8563V' o ' EXT5V_V volt(24)=5.10656000V' → float"""
+    if not s or '=' not in s:
+        return None
+    try:
+        return float(s.rsplit('=', 1)[1].strip().rstrip('V'))
+    except ValueError:
+        return None
+
+
+def parse_throttled(s):
+    """'throttled=0x50005' → (bajo voltaje ahora, bajo voltaje desde el arranque)"""
+    if not s or '=' not in s:
+        return None
+    try:
+        v = int(s.split('=', 1)[1].strip(), 16)
+    except ValueError:
+        return None
+    return (1 if v & 0x1 else 0, 1 if v & 0x10000 else 0)
+
+
+def rpi_power():
+    """Alimentación de la Raspberry: voltaje del núcleo (todas), alarma de bajo voltaje del firmware
+    (todas: entrada < ~4,63 V) y voltaje real de entrada de 5 V (solo Pi 5, por su PMIC)."""
+    m = {}
+    v = parse_volts(_vcgencmd('measure_volts', 'core'))
+    if v is not None:
+        m['voltaje_nucleo'] = round(v, 3)
+    t = parse_throttled(_vcgencmd('get_throttled'))
+    if t is not None:
+        m['bajo_voltaje'], m['bajo_voltaje_hist'] = t
+    e = parse_volts(_vcgencmd('pmic_read_adc', 'EXT5V_V'))
+    if e is not None and 3.0 < e < 6.0:
+        m['voltaje_entrada'] = round(e, 2)
+    return m
+
+
 def metrics(extra_cmd=''):
     m = {}
     c = cpu_pct()
@@ -179,6 +233,7 @@ def metrics(extra_cmd=''):
     up = _read('/proc/uptime')
     if up:
         m['uptime'] = int(float(up.split()[0]))
+    m.update(rpi_power())
     if extra_cmd:
         try:
             out = subprocess.run(extra_cmd, shell=True, capture_output=True, text=True, timeout=20).stdout

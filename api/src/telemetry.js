@@ -28,12 +28,23 @@ const now = () => Math.floor(Date.now() / 1000);
 const minuteOf = (ts) => ts - (ts % 60);
 
 /** Unidad sugerida por el nombre de la métrica (se puede cambiar en el panel). */
+// Métricas conocidas (alimentación de la Raspberry, v2.7): nombre, unidad y umbrales al crearse.
+// bajo_voltaje = alarma del firmware (entrada < ~4,63 V); voltaje_entrada solo existe en la Pi 5.
+const KNOWN = {
+  voltaje_nucleo: { label: 'Voltaje del núcleo', unit: 'V' },
+  bajo_voltaje: { label: 'Bajo voltaje (ahora)', unit: '', crit_high: 0.5 },
+  bajo_voltaje_hist: { label: 'Bajo voltaje desde el arranque', unit: '', warn_high: 0.5 },
+  voltaje_entrada: { label: 'Voltaje de entrada (5 V)', unit: 'V', warn_low: 4.9, crit_low: 4.75 },
+};
+
 function guessUnit(key) {
   const k = key.split('.').pop();
+  if (KNOWN[k]) return KNOWN[k].unit;
+  if (/^(bajo|baja|alarma|alerta|falla)_/.test(k)) return ''; // banderas 0/1
   if (/^(temp|temperatura|temperature|cpu_temp|t)$|_temp$|temp_/.test(k)) return '°C';
   if (/^(hum|humedad|humidity|rh)$/.test(k)) return '%';
-  if (/(^|_)(cpu|mem|memoria|ram|disco|disk|bateria|battery|carga|load_pct|swap)(_pct|_porc)?$|pct$|porc$/.test(k)) return '%';
   if (/^(v|volt|voltaje|voltage|vin|vout|tension)$|_v$|volt/.test(k)) return 'V';
+  if (/(^|_)(cpu|mem|memoria|ram|disco|disk|bateria|battery|carga|load_pct|swap)(_pct|_porc)?$|pct$|porc$/.test(k)) return '%';
   if (/^(i|a|amp|amps|corriente|current)$|_a$|amp/.test(k)) return 'A';
   if (/^(w|watts|potencia|power|p)$|_w$|watt/.test(k)) return 'W';
   if (/kwh|energia|energy/.test(k)) return 'kWh';
@@ -196,6 +207,11 @@ class TelemetryService {
           continue;
         }
         metric = this.store.createTmMetric({ machineId, key: r.key, label: '', unit: guessUnit(r.key), topic, ts });
+        const known = KNOWN[r.key.split('.').pop()];
+        if (known) {
+          const { unit, ...f } = known;
+          metric = this.store.updateTmMetric(machineId, r.key, f);
+        }
         this.store.event(machineId, 'metrica_nueva', `${r.key}${metric.unit ? ` (${metric.unit})` : ''} · ${topic}`, 0);
       }
       const id = `${machineId}\n${r.key}`;
@@ -293,4 +309,5 @@ class TelemetryService {
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
-module.exports = { TelemetryService, parseMessage, guessUnit, statusOf, metricView, numeric, RANGES, MAX_METRICS, KEY_RE, STALE_SECONDS };
+module.exports = {
+  KNOWN, TelemetryService, parseMessage, guessUnit, statusOf, metricView, numeric, RANGES, MAX_METRICS, KEY_RE, STALE_SECONDS };

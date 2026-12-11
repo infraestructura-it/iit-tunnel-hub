@@ -116,3 +116,8 @@ label.tm-check { font-size: 13px; color: var(--text); }
 /* v2.2: comando por sistema (Linux: cliente MQTT · Windows: el agente) */
 .tm-plats { display: flex; gap: 8px; margin-bottom: 4px; }
 .tm-plat.hidden { display: none; }
+
+/* Alimentación de la Raspberry (v2.7) */
+.tm-power { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--green); color: var(--green); }
+.tm-power.warn { border-color: var(--amber); color: var(--amber); }
+.tm-power.crit { border-color: var(--red); color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }

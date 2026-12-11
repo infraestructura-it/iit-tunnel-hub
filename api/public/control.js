@@ -66,7 +66,7 @@ function rel(ts) {
 const num = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const connected = (d) => d?.agent?.online && d.agent.gpio;
 // versión del agente que trae el panel local (v2.5); con una anterior se ofrece actualizar
-const AGENTE_ACTUAL = '1.4.1';
+const AGENTE_ACTUAL = '1.5.0';
 const verMenor = (a, b) => {
   const x = String(a || '0').split('.').map(Number); const y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i]; }

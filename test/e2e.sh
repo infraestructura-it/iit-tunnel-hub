@@ -649,7 +649,10 @@ if [ -x "$AGENTE" ]; then
   check "sin agente, compartir pantalla con @pantalla → 409" '[ "$(api POST /machines/remota/remote -o /dev/null -w "%{http_code}" -d "{\"service\":\"@pantalla\"}")" = 409 ]'
   echo "{\"hub\":\"http://127.0.0.1:$PORT\",\"machine\":\"remota\",\"token\":\"$RTOKEN\"}" > "$WORK/agente.json"
   # IIT_AGENTE_PANTALLA_TEST habilita la pantalla sintética del agente (captura propia) para probar esa vía
-  IIT_AGENTE_PANTALLA_TEST=1 IIT_AGENTE_GPIO_TEST="17>27,18>22" "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
+  # vcgencmd falso: una Raspberry con la fuente débil (voltaje de la Pi, v2.7)
+  mkdir -p "$WORK/fakebin"
+  printf '#!/bin/sh\ncase "$1" in\n  measure_volts) echo "volt=0.8563V" ;;\n  get_throttled) echo "throttled=0x50005" ;;\n  pmic_read_adc) echo " EXT5V_V volt(24)=4.71012000V" ;;\nesac\n' > "$WORK/fakebin/vcgencmd"; chmod +x "$WORK/fakebin/vcgencmd"
+  PATH="$WORK/fakebin:$PATH" IIT_AGENTE_PANTALLA_TEST=1 IIT_AGENTE_GPIO_TEST="17>27,18>22" "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
   check "el agente se conecta con el token de la máquina" 'wait_for "[ \"\$(api GET /machines/remota | jq -r .agent.online)\" = true ]"'
   check "el agente anuncia sistema y capacidades (pantalla, GPIO)" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla,gpio\" ]"'
   check "compartir pantalla con el agente se ofrece por WebRTC" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r "[.kind, (.webrtc|tostring)] | join(\",\")")" = "pantalla,true" ]'
@@ -659,7 +662,9 @@ if [ -x "$AGENTE" ]; then
   # Telemetría integrada en el agente (v2.2): sin MQTT ni Python; el hub le pide reportar al activarla
   check "sin telemetría activa el agente no reporta" 'sleep 1; [ "$(api GET /telemetry/remota | jq "(.metrics // []) | length")" = 0 ]'
   api POST /telemetry/remota/credentials >/dev/null
-  check "al activar la telemetría el agente reporta CPU, memoria, disco y tiempo encendido" 'wait_for "[ \"\$(api GET /telemetry/remota | jq -r \"[.metrics[].key] | sort | join(\\\",\\\")\")\" = \"cpu,disco,memoria,uptime\" ]"'
+  tmkeys() { api GET /telemetry/remota | jq -r '[.metrics[].key] | sort | join(",")'; }
+  check "al activar la telemetría el agente reporta CPU, memoria, disco y tiempo encendido" 'wait_for "tmkeys | tr , \"\\n\" | grep -cxE \"cpu|disco|memoria|uptime\" | grep -qx 4"'
+  check "voltaje de la Raspberry: núcleo, bajo voltaje (crítico) y entrada de 5 V con nombre y umbrales" '[ "$(api GET /telemetry/remota | jq -r "[.metrics[] | select(.key|test(\"voltaje\")) | \"\(.key)=\(.value)\(.unit):\(.status)\"] | sort | join(\",\")")" = "bajo_voltaje=1:crit,bajo_voltaje_hist=1:warn,voltaje_entrada=4.71V:crit,voltaje_nucleo=0.856V:ok" ]'
   check "la vista de telemetría muestra el agente como fuente en línea" '[ "$(api GET /telemetry/remota | jq -r "[.agent.online, .agent.telemetry, .os] | map(tostring) | join(\",\")")" = "true,true,linux" ]'
   check "las lecturas del agente quedan en rango (0–100 %)" '[ "$(api GET /telemetry/remota | jq "[.metrics[] | select(.key != \"uptime\") | .value | select(. < 0 or . > 100)] | length")" = 0 ]'
   api PATCH /telemetry/remota -d '{"enabled":false}' >/dev/null
