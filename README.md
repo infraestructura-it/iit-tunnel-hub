@@ -389,6 +389,15 @@ Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1
 
 Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Recibe QoS 0, 1 y 2; entrega a suscriptores con QoS 0. Sin sesiones persistentes ni mensajes retenidos. 10 conexiones y 50 mensajes por segundo por equipo; paquetes de hasta 256 KB.
 
+## Diagrama del Datacenter (Tier I)
+
+La ventana **Datacenter** abre en la pestaña **Diagrama**: un centro de datos Tier I (una sola ruta de energía y de refrigeración) en dos vistas, con cada equipo pintado según su estado en vivo:
+
+- **Sala de cómputo**: aire acondicionado, racks con su PDU, pasillos frío y caliente, sensores de temperatura y humedad, sistema contraincendio, cámaras y control de acceso.
+- **Unifilar eléctrico**: acometida → tablero de entrada → UPS → tablero de salida → PDU de cada rack, con el **bypass de mantenimiento** de la UPS.
+
+Cada equipo se vincula (botón *Vincular fuentes…* del panel lateral) con hasta 4 fuentes: sensores y cámaras del Datacenter, métricas de Telemetría o GPIO de Control (por ejemplo el contacto de disparo del contraincendio o de falla del aire). Su color es el peor estado de sus fuentes: verde normal, amarillo aviso, rojo crítico, gris sin datos. Se le puede poner nombre propio ("UPS APC 10 kVA") u ocultarlo si no existe en la sede. Al tocarlo se ven sus lecturas, la gráfica, la instantánea de la cámara o el enlace a Telemetría / Control.
+
 ## Control de GPIO (Raspberry Pi)
 
 Ítem 🎛️ **Control** del menú (abre en pestaña nueva). Maneja los GPIO de las Raspberry Pi 3, 4 y 5 a través del agente **iit-agente ≥ 1.3**, sin Python y sin abrir puertos: el agente usa la interfaz de GPIO del kernel (`/dev/gpiochip*`, la misma de libgpiod), `/dev/i2c-*` y el driver 1-Wire, y habla con el hub por su WebSocket autenticado con el token de la máquina.
@@ -521,6 +530,8 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/telemetry/:id/credentials` | Activa la telemetría o rota la clave MQTT; devuelve `password` una sola vez |
 | PATCH | `/api/telemetry/:id` | `{enabled:false}`: desactiva y cierra sus conexiones MQTT |
 | PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position}` · borrar la métrica y su historial |
+| GET / PUT | `/api/dc/diagram/:id` · `/api/dc/diagram/:id/elements/:el` | Diagrama Tier I de una sede (estado en vivo) · nombre, oculto y fuentes de un equipo `{label, hidden, links:[{type: dc\|cam\|tm\|gpio, machineId, ref}]}` |
+| GET | `/api/dc/diagram/:id/sources` | Sensores, cámaras, métricas y GPIO que se pueden vincular |
 | GET | `/api/control` · `/api/control/:id` | Equipos con su agente y conteos · pines (valor en vivo, contadores), sensores y chip de un equipo |
 | PUT / DELETE | `/api/control/:id/pins/:pin` | Configurar un GPIO (BCM 2–27): `{mode: salida\|entrada\|contador, name, pull, activeLow, initial, debounceMs, kind, pulseMs, confirm, alert, factor, unit, onText, offText}` · liberarlo (personal) |
 | POST | `/api/control/:id/pins/:pin/set` · `…/pulse` | Accionar una salida `{value: 0\|1}` · pulso `{ms?}` (cualquier rol que vea el equipo; auditado) |

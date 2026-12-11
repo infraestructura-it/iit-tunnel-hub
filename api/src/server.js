@@ -38,8 +38,9 @@ const DC = require('./datacenter');
 const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
+const DD = require('./dc-diagram');
 
-const VERSION = '2.5.2';
+const VERSION = '2.6.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -232,7 +233,7 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null } = extra;
   /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
   const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
     ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
@@ -1447,6 +1448,37 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     return [200, store.listDcEvents(s.id).map((e) => ({ ts: e.ts, state: e.state, user: e.usr, result: e.result, detail: e.detail }))];
   }, 'staff');
 
+  // ---------- Diagrama del Datacenter (v2.6): sala + unifilar Tier I, vinculado a fuentes en vivo ----------
+
+  const mustDiagram = () => { if (!dcDiagram) throw new M.HttpError(503, 'el diagrama no está disponible'); };
+
+  route('GET', '/api/dc/diagram/:id', async (_req, p, ctx) => {
+    mustDiagram();
+    const m = mustMachine(p.id, ctx, { write: false });
+    const vis = visibleIds(ctx);
+    return [200, { ...dcDiagram.view(m.id, { canSee: (id) => ctx.clientIds === null || vis.has(id) }), name: m.name, client: m.client, canEdit: ctx.canWrite(m) }];
+  });
+
+  // Fuentes para vincular: la sede y las máquinas visibles del mismo cliente
+  route('GET', '/api/dc/diagram/:id/sources', async (_req, p, ctx) => {
+    mustDiagram();
+    const m = mustMachine(p.id, ctx);
+    const machines = [m, ...visibleMachines(ctx).filter((x) => x.id !== m.id && m.client_id && x.client_id === m.client_id)];
+    return [200, { elements: DD.ELEMENTS, maxLinks: DD.MAX_LINKS, sources: dcDiagram.sources(machines) }];
+  });
+
+  route('PUT', '/api/dc/diagram/:id/elements/:el', async (req, p, ctx) => {
+    mustDiagram();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const vis = visibleIds(ctx);
+    try { dcDiagram.save(m.id, p.el, body, (id) => ctx.clientIds === null ? !!store.getMachine(id) : vis.has(id)); }
+    catch (e) { if (e instanceof DD.HttpErr) throw new M.HttpError(e.status, e.message); throw e; }
+    const el = dcDiagram.view(m.id).elements.find((e) => e.id === p.el);
+    store.event(m.id, 'diagrama_dc', `${el.label}: ${el.links.length} fuente(s)${el.hidden ? ' · oculto' : ''}`, 0);
+    return [200, el];
+  });
+
   route('GET', '/api/dc/cameras', async (_req, _p, ctx) => {
     const vis = ctx.clientIds === null ? null : visibleIds(ctx);
     return [200, store.listDcCameras().filter((c) => dcVisibleRow(ctx, c, vis)).map((c) => DC.cameraView(c, { withSecrets: true }))];
@@ -2145,6 +2177,7 @@ function main() {
   }
   // Control de GPIO (v2.4): la configuración va al agente al conectarse; sus lecturas alimentan Telemetría
   const control = new CT.ControlService({ store, config, remote, telemetry, notify: (a) => monitor.notify(a) });
+  const dcDiagram = new DD.DcDiagram({ store, telemetry, control });
   remote.onAgentHello = (id) => control.onHello(id);
   remote.onAgentGpio = (id, m) => control.onAgentMessage(id, m);
   remote.onAgentGone = (id) => control.onDisconnect(id);
@@ -2167,7 +2200,7 @@ function main() {
     notify: (alert) => monitor.notify(alert),
   });
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');

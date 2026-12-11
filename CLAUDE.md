@@ -97,11 +97,12 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/src/citas.js` | Videoatención: `CitaService` (código, ventana de la cita, salas en memoria, tickets, relay de señalización WebRTC + chat). Tabla `appointments` en `db.js`. El hub solo señaliza; audio/video van punto a punto |
 | `api/src/datacenter.js` | Datacenter: tipos de sensor (temperatura/humedad/monoxido/apertura/energia), umbrales→estado, `ingest()` (push por HTTP con token de máquina), vistas. Tablas `dc_sensors`/`dc_samples`/`dc_events`/`dc_cameras` en `db.js` |
 | `api/public/datacenter.html`, `datacenter.js`, `datacenter.css` | Ventana especializada Datacenter: tarjetas de sensores (energía por fases), cámaras IP con instantánea (proxy del hub), gráficas SVG por rango (12h–mes), altas de sensor/cámara |
+| `api/src/dc-diagram.js`, `api/public/dc-diagrama.js` | Diagrama del Datacenter (v2.6): plantilla Tier I (sala + unifilar), vínculos por sede a sensores/cámaras/métricas/GPIO, estado en vivo; tablas `dc_diagram_links`/`dc_diagram_elements` creadas por el módulo |
 | `deploy/dc-push-ejemplo.py` | Ejemplo de "edge": lee sensores en sitio y hace el push a `/api/dc/ingest` (solo stdlib) |
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (347 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (353 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -241,6 +242,13 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - El panel local solo **acciona salidas** (set/pulso) en modo `control`; no configura pines ni sensores. Los nombres, textos, tipos, `pulsoMs`, `confirmar`, factor/unidad/`base` de contadores y el nombre del equipo llegan en `gpio_config` (campos de presentación: no reabren la línea).
 - Cada acción local ⇒ `gpio_local {pin, accion, valor, ip, ts}` al hub (evento `gpio_local`, con la hora real si llegó tarde). Sin conexión se encola (máx. 200, también en `gpio-estado.json`) y se envía al reconectar. El estado del panel (`activo`, `error`, `ips` en acceso red, `sesiones`) va en `gpio_estado.local`.
 - Configurar el panel = staff + `mustMachine` write (`PUT /api/control/:id/local`, evento `panel_local`). Renombrar sensores y poner contadores en cero también re-envían `gpio_config`.
+
+## Diagrama del Datacenter (v2.6): reglas (no romper)
+
+- Pestaña **Diagrama** (por defecto) de `datacenter.html`: plano de la sala (aire acondicionado, racks con PDU, pasillos frío/caliente, sensores de temperatura, contraincendio, cámaras, control de acceso) y unifilar Tier I (acometida → tablero de entrada → UPS → tablero de salida → PDU, con **bypass de mantenimiento** entre los tableros). Plantilla fija `ELEMENTS` (16 equipos; ids estables). SVG propio, sin emojis ni librerías.
+- Por sede (máquina) y elemento: nombre propio (≤ 60, sin `< >`), `hidden` (equipo que no existe en la sede: ocultar `pdu_n` quita el rack y la rama del unifilar) y hasta **4 fuentes** `{type: dc | cam | tm | gpio, machineId, ref}`. Al guardar se valida que la fuente exista **en esa máquina** y que el usuario vea la máquina (404 si no).
+- Estado del elemento = peor de sus fuentes: `crit > warn > sin_datos > ok > info` (`none` = sin vincular). dc: `status` del sensor (lectura > 15 min o deshabilitado ⇒ `sin_datos`); cam: `info`; tm: `status` de la métrica (vieja ⇒ `sin_datos`); gpio: `crit` si es entrada con alerta `en_1`/`en_0` en estado de alarma, `sin_datos` sin agente en vivo.
+- API (staff, como el resto del Datacenter): `GET /api/dc/diagram/:id` (vista; oculta fuentes de máquinas no visibles), `GET …/sources` (fuentes de la sede y de las máquinas visibles del mismo cliente; write), `PUT …/elements/:el` (write; evento `diagrama_dc`). La ventana refresca cada 10 s sin pisar un formulario abierto.
 
 ## Usuarios y permisos: reglas (no romper)
 
