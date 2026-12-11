@@ -19,6 +19,33 @@
   </header>
 
   <main class="dc-main">
+    <nav class="dc-tabs" role="tablist">
+      <button class="dc-tab active" data-tab="diagrama" role="tab">Diagrama</button>
+      <button class="dc-tab" data-tab="equipos" role="tab">Sensores y cámaras</button>
+    </nav>
+
+    <!-- Diagrama Tier I (v2.6) -->
+    <div id="dc-tab-diagrama">
+      <div class="dd-top">
+        <div>
+          <h2 id="dd-title">Diagrama</h2>
+          <div class="dd-sub" id="dd-sub"></div>
+        </div>
+        <div class="dd-summary" id="dd-summary"></div>
+      </div>
+      <div class="dd-layout">
+        <div class="dd-views">
+          <section class="dd-panel"><h3>Sala de cómputo</h3><div id="dd-sala"></div></section>
+          <section class="dd-panel"><h3>Diagrama unifilar · energía</h3><div id="dd-unifilar"></div></section>
+          <div class="dd-legend">
+            <span class="ok">Normal</span><span class="warn">Aviso</span><span class="crit">Crítico</span><span class="sin_datos">Sin datos</span><span class="info">Cámara</span><span class="none">Sin vincular</span>
+          </div>
+        </div>
+        <aside class="dd-side" id="dd-side"><div class="dd-hint">Toque un equipo del diagrama para ver su estado y sus fuentes.</div></aside>
+      </div>
+    </div>
+
+    <div id="dc-tab-equipos" class="hidden">
     <section>
       <h3>Sensores</h3>
       <div id="dc-sensors" class="dc-grid"></div>
@@ -27,6 +54,7 @@
       <h3>Cámaras de seguridad</h3>
       <div id="dc-cameras" class="dc-cams"></div>
     </section>
+    </div>
   </main>
 
   <!-- Historial / gráfica -->
@@ -105,5 +133,6 @@
 
   <script src="zoom.js"></script>
   <script src="datacenter.js"></script>
+  <script src="dc-diagrama.js"></script>
 </body>
 </html>
