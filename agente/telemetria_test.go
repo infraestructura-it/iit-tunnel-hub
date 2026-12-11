@@ -59,3 +59,22 @@ func TestCapacidadesIncluyeTelemetria(t *testing.T) {
 	}
 	t.Fatal("falta la capacidad telemetria")
 }
+
+func TestLecturasVcgencmd(t *testing.T) {
+	if v, ok := parseVolts("volt=0.8563V"); !ok || v != 0.8563 {
+		t.Fatal(v, ok)
+	}
+	if v, ok := parseVolts(" EXT5V_V volt(24)=5.10656000V"); !ok || v != 5.10656 {
+		t.Fatal(v, ok)
+	}
+	if _, ok := parseVolts("error=2 error_msg=\"Command not registered\""); ok {
+		t.Fatal("aceptó un error de vcgencmd")
+	}
+	casos := map[string][2]float64{"throttled=0x0": {0, 0}, "throttled=0x50005": {1, 1}, "throttled=0x50000": {0, 1}}
+	for in, want := range casos {
+		a, h, ok := parseThrottled(in)
+		if !ok || a != want[0] || h != want[1] {
+			t.Fatalf("%s → %v %v %v", in, a, h, ok)
+		}
+	}
+}

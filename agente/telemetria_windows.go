@@ -73,3 +73,6 @@ func encendido() (float64, bool) {
 	r, _, _ := procGetTickCount64.Call()
 	return float64(r) / 1000, r != 0
 }
+
+// extrasPlataforma: sin medidas propias de la plataforma.
+func extrasPlataforma() map[string]float64 { return nil }

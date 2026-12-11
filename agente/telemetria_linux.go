@@ -3,10 +3,15 @@
 package main
 
 import (
+	"context"
+	"math"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func tiemposCPU() (idle, total uint64, ok bool) {
@@ -64,4 +69,58 @@ func encendido() (float64, bool) {
 	}
 	v, err := strconv.ParseFloat(strings.Fields(string(b))[0], 64)
 	return v, err == nil
+}
+
+// extrasPlataforma: temperatura de la CPU (la mayor de las zonas térmicas) y, en una Raspberry con
+// vcgencmd, la alimentación: voltaje del núcleo, alarma de bajo voltaje del firmware (entrada < ~4,63 V,
+// ahora y desde el arranque) y el voltaje real de entrada de 5 V (solo Pi 5, por su PMIC).
+func extrasPlataforma() map[string]float64 {
+	m := map[string]float64{}
+	zonas, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
+	best, ok := 0.0, false
+	for _, z := range zonas {
+		b, err := os.ReadFile(z)
+		if err != nil {
+			continue
+		}
+		if v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil && (!ok || v/1000 > best) {
+			best, ok = v/1000, true
+		}
+	}
+	if ok {
+		m["temperatura"] = redondear(best)
+	}
+	if v, ok := parseVolts(vcgencmd("measure_volts", "core")); ok {
+		m["voltaje_nucleo"] = math.Round(v*1000) / 1000
+	}
+	if a, h, ok := parseThrottled(vcgencmd("get_throttled")); ok {
+		m["bajo_voltaje"], m["bajo_voltaje_hist"] = a, h
+	}
+	if v, ok := parseVolts(vcgencmd("pmic_read_adc", "EXT5V_V")); ok && v > 3 && v < 6 {
+		m["voltaje_entrada"] = math.Round(v*100) / 100
+	}
+	return m
+}
+
+var rutaVcgencmd = func() string {
+	for _, p := range []string{"/usr/bin/vcgencmd", "/opt/vc/bin/vcgencmd"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	p, _ := exec.LookPath("vcgencmd")
+	return p
+}()
+
+func vcgencmd(args ...string) string {
+	if rutaVcgencmd == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, rutaVcgencmd, args...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

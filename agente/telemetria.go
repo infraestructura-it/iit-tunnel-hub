@@ -6,6 +6,8 @@ package main
 
 import (
 	"math"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,7 +27,39 @@ func metricas(c *cpuMuestra) map[string]float64 {
 	if v, ok := encendido(); ok {
 		m["uptime"] = math.Floor(v)
 	}
+	for k, v := range extrasPlataforma() { // Linux: temperatura y alimentación de la Raspberry (v1.5)
+		m[k] = v
+	}
 	return m
+}
+
+// parseVolts: "volt=0.8563V" o " EXT5V_V volt(24)=5.10656000V" → 0.8563 / 5.10656
+func parseVolts(s string) (float64, bool) {
+	i := strings.LastIndex(s, "=")
+	if i < 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(s[i+1:]), "V"), 64)
+	return v, err == nil
+}
+
+// parseThrottled: "throttled=0x50005" → bajo voltaje ahora (bit 0) y desde el arranque (bit 16)
+func parseThrottled(s string) (ahora, hist float64, ok bool) {
+	i := strings.Index(s, "=")
+	if i < 0 {
+		return 0, 0, false
+	}
+	v, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(s[i+1:]), "0x"), 16, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	if v&0x1 != 0 {
+		ahora = 1
+	}
+	if v&0x10000 != 0 {
+		hist = 1
+	}
+	return ahora, hist, true
 }
 
 // cpuMuestra guarda la lectura anterior de tiempos de CPU (inactivo, total) para calcular el uso.

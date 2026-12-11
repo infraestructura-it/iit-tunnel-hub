@@ -46,6 +46,23 @@ function rel(ts) {
   return `hace ${Math.floor(s / 86400)} d`;
 }
 const fmt = (v) => (v == null || !Number.isFinite(Number(v)) ? '—' : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('es-CO') : String(+Number(v).toFixed(2))));
+// banderas 0/1 de la Raspberry (alarma de bajo voltaje del firmware)
+const FLAG = /(^|\.)bajo_voltaje(_hist)?$/;
+const fmtMetric = (m) => (FLAG.test(m.key) && (m.value === 0 || m.value === 1) ? (m.value ? 'SÍ' : 'No') : fmt(m.value));
+
+/** Resumen de alimentación de una Raspberry (v2.7) a partir de sus métricas de vcgencmd. */
+function powerChip(metrics) {
+  const get = (k) => metrics.find((m) => m.key === k || m.key.endsWith('.' + k));
+  const now = get('bajo_voltaje'); const hist = get('bajo_voltaje_hist');
+  const vin = get('voltaje_entrada'); const core = get('voltaje_nucleo');
+  if (!now && !vin && !core) return '';
+  const volts = vin ? `entrada ${fmt(vin.value)} V` : core ? `núcleo ${fmt(core.value)} V` : '';
+  let cls = 'ok', txt = 'Alimentación correcta';
+  if (now?.value === 1) { cls = 'crit'; txt = 'Bajo voltaje ahora: revise la fuente y el cable'; }
+  else if (vin && vin.status !== 'ok') { cls = vin.status; txt = 'Voltaje de entrada bajo'; }
+  else if (hist?.value === 1) { cls = 'warn'; txt = 'Hubo bajo voltaje desde el arranque'; }
+  return `<div class="tm-power ${cls}" title="Medido por el firmware de la Raspberry (vcgencmd). La Pi 2, 3 y 4 solo detectan si la entrada baja de ~4,63 V; la Pi 5 mide la entrada de 5 V.">⚡ ${txt}${volts ? ` · ${volts}` : ''}</div>`;
+}
 const devState = (d) => (!d.enabled ? 'off' : d.online ? 'on' : d.lastSeen && Date.now() / 1000 - d.lastSeen < STALE ? 'on' : d.metrics.length ? 'stale' : 'wait');
 const STATE_TXT = { on: 'Enviando', stale: 'Sin datos recientes', wait: 'Esperando datos', off: 'Telemetría apagada' };
 
@@ -135,6 +152,7 @@ function renderMain() {
     <div>
       <h1><span class="tm-dot ${s}"></span>${esc(d.name)}</h1>
       <div class="sub">${esc(d.client || 'Sin cliente')} · <code>${esc(d.machineId)}</code> · ${STATE_TXT[s]}${d.lastSeen ? ` · último dato ${rel(d.lastSeen)}` : ''}${via ? ` · conectado por ${via}` : ''}</div>
+      ${powerChip(d.metrics || [])}
     </div>
     <div class="actions staff-only">
       ${!d.configured ? '<button class="btn primary small" data-act="enable">Activar telemetría</button>'
@@ -167,7 +185,7 @@ function card(m) {
   const pts = st.series[m.key]?.points || [];
   return `<button class="tm-card ${m.status} ${m.stale ? 'stale' : ''}" data-metric="${esc(m.key)}">
     <div class="tm-card-head"><span class="tm-label">${esc(m.label)}</span>${m.hidden ? '<span class="tm-pill" title="Oculta para el cliente">oculta</span>' : ''}${m.status !== 'ok' ? `<span class="tm-pill ${m.status}">${m.status === 'crit' ? 'crítico' : 'aviso'}</span>` : ''}</div>
-    <div class="tm-value">${fmt(m.value)}<small>${esc(m.unit)}</small></div>
+    <div class="tm-value">${fmtMetric(m)}<small>${esc(m.unit)}</small></div>
     <div class="tm-spark" data-spark="${esc(m.key)}">${spark(pts, m)}</div>
     <div class="tm-card-foot"><code>${esc(m.key)}</code><span>${rel(m.ts)}</span></div>
   </button>`;

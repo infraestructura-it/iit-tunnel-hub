@@ -389,6 +389,19 @@ Variables: `MQTT_ENABLED` (1), `MQTT_PORT` (1883, solo 127.0.0.1), `MQTT_TLS` (1
 
 Límites del broker: MQTT 3.1.1 (y 3.1); MQTT 5 se rechaza con código claro. Recibe QoS 0, 1 y 2; entrega a suscriptores con QoS 0. Sin sesiones persistentes ni mensajes retenidos. 10 conexiones y 50 mensajes por segundo por equipo; paquetes de hasta 256 KB.
 
+## Voltaje de las Raspberry en Telemetría
+
+Las Raspberry con telemetría (cliente `iit-telemetria.py` o agente `iit-agente` ≥ 1.5) envían su **alimentación**, leída del firmware con `vcgencmd`:
+
+| Métrica | Qué es | Pi |
+|---|---|---|
+| `voltaje_nucleo` | Voltaje del núcleo (V) | Todas |
+| `bajo_voltaje` | Alarma del firmware: la entrada está por debajo de ~4,63 V **ahora** (SÍ/No; crítico) | Todas |
+| `bajo_voltaje_hist` | Hubo bajo voltaje desde el último arranque (SÍ/No; aviso) | Todas |
+| `voltaje_entrada` | Voltaje real de la entrada de 5 V (aviso ≤ 4,9 V, crítico ≤ 4,75 V) | Solo Pi 5 |
+
+La Pi 2, 3 y 4 no tienen medidor en su entrada: solo saben si bajó del umbral. En la ventana Telemetría, la cabecera del equipo muestra un resumen ⚡ (*Alimentación correcta*, *Hubo bajo voltaje desde el arranque* o *Bajo voltaje ahora: revise la fuente y el cable*), y las alarmas llegan por los canales de Alertas como cualquier métrica crítica. El agente envía también la temperatura de la CPU.
+
 ## Diagrama del Datacenter (Tier I)
 
 La ventana **Datacenter** abre en la pestaña **Diagrama**: un centro de datos Tier I (una sola ruta de energía y de refrigeración) en dos vistas, con cada equipo pintado según su estado en vivo:
