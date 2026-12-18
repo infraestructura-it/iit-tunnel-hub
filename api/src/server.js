@@ -39,8 +39,9 @@ const TM = require('./telemetry');
 const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
 const DD = require('./dc-diagram');
+const KPI = require('./kpi');
 
-const VERSION = '2.7.1';
+const VERSION = '2.8.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -233,7 +234,7 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null, kpi = null } = extra;
   /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
   const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
     ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
@@ -325,6 +326,14 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     store.event(null, 'respaldo_eliminado', p.name, 0);
     return [200, { deleted: p.name }];
   }, 'admin');
+
+  // Tablero de operación (v2.8): KPIs de las máquinas que ve el usuario (cliente: sin actividad ni sesiones)
+  route('GET', '/api/tablero', async (_req, _p, ctx) => {
+    if (!kpi) throw new M.HttpError(503, 'el tablero no está disponible');
+    const status = await frps.status();
+    const ids = ctx.clientIds === null ? null : visibleIds(ctx);
+    return [200, { version: VERSION, ...kpi.board({ ids, staff: ctx.role !== 'cliente', client: ctx.role === 'cliente', status }) }];
+  }, 'any');
 
   route('GET', '/api/summary', async (_req, _p, ctx) => {
     const status = await frps.status();
@@ -1204,6 +1213,14 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
       if (b[k] !== undefined) f[col] = numOrNull(b[k], k);
     }
     if (b.hidden !== undefined) f.hidden = b.hidden ? 1 : 0;
+    // Tablero (v2.8): medidor / número grande / gráfica, rango del medidor y destacada en el Tablero general
+    if (b.widget !== undefined) {
+      if (!TM.WIDGETS.includes(b.widget)) throw M.bad(`widget debe ser uno de: ${TM.WIDGETS.join(', ')}`);
+      f.widget = b.widget;
+    }
+    if (b.gaugeMin !== undefined) f.gauge_min = numOrNull(b.gaugeMin, 'gaugeMin');
+    if (b.gaugeMax !== undefined) f.gauge_max = numOrNull(b.gaugeMax, 'gaugeMax');
+    if (b.featured !== undefined) f.featured = b.featured ? 1 : 0;
     if (b.position !== undefined) {
       const pos = Number(b.position);
       if (!Number.isInteger(pos) || pos < 0) throw M.bad('position debe ser un entero ≥ 0');
@@ -1212,6 +1229,7 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const merged = { ...cur, ...f };
     if (merged.warn_low != null && merged.warn_high != null && merged.warn_low >= merged.warn_high) throw M.bad('el aviso mínimo debe ser menor que el aviso máximo');
     if (merged.crit_low != null && merged.crit_high != null && merged.crit_low >= merged.crit_high) throw M.bad('el crítico mínimo debe ser menor que el crítico máximo');
+    if (merged.gauge_min != null && merged.gauge_max != null && merged.gauge_min >= merged.gauge_max) throw M.bad('el mínimo del medidor debe ser menor que el máximo');
     // Al cambiar umbrales se recalcula el estado con el último valor
     if (['warn_low', 'warn_high', 'crit_low', 'crit_high'].some((k) => k in f) && merged.last_value != null) f.status = TM.statusOf(merged, merged.last_value);
     store.updateTmMetric(m.id, key, f);
@@ -2199,8 +2217,11 @@ function main() {
     store, dbPath: config.dbPath, dir: config.backupDir, key: config.backupKey, timezone: config.timezone,
     notify: (alert) => monitor.notify(alert),
   });
+  // Tablero (v2.8): disponibilidad por minuto y registro de alertas
+  const kpi = new KPI.KpiService({ store, frps, telemetry, timezone: config.timezone });
+  monitor.kpi = kpi;
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram, kpi });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
@@ -2320,10 +2341,11 @@ function main() {
   bot.start();
   backups.start();
   snmpMon.start();
+  kpi.start(config.kpiSampleSeconds);
   console.log(`Alertas: revisión cada ${config.alertCheckSeconds} s`);
   console.log(`Respaldos en ${path.resolve(config.backupDir)}${config.backupKey ? ' (cifrados)' : ''}`);
 
-  const shutdown = () => { telemetry?.stop(); broker?.close(); monitor.stop(); bot.stop(); backups.stop(); snmpMon.stop(); hubFrpc.stop(); app.close(); pluginServer.close(); process.exit(0); };
+  const shutdown = () => { kpi.stop(); telemetry?.stop(); broker?.close(); monitor.stop(); bot.stop(); backups.stop(); snmpMon.stop(); hubFrpc.stop(); app.close(); pluginServer.close(); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

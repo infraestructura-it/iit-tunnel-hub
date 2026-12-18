@@ -88,6 +88,8 @@ const config = {
 
   // Alertas: cada cuánto se revisa el estado y zona horaria de los mensajes
   alertCheckSeconds: int('ALERT_CHECK_SECONDS', 15),
+  // Tablero (v2.8): cada cuánto se muestrea la disponibilidad de los equipos
+  kpiSampleSeconds: Math.max(int('KPI_SAMPLE_SECONDS', 60), 5),
   timezone: env.TZ_ALERTS || 'America/Bogota',
   telegramApiBase: (env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, ''),
 

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Telemetría · IIT</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kpi.css">
   <link rel="stylesheet" href="telemetria.css">
 </head>
 <body class="tm-page">
@@ -56,6 +57,19 @@
           <div class="field"><label>Aviso si ≥</label><input name="warnHigh" inputmode="decimal" placeholder="—"></div>
           <div class="field"><label>Crítico si ≥</label><input name="critHigh" inputmode="decimal" placeholder="—"></div>
         </div>
+        <h4>Tablero</h4>
+        <div class="row">
+          <div class="field" style="flex:2"><label>Mostrar como</label>
+            <select name="widget">
+              <option value="auto">Automático</option>
+              <option value="medidor">Medidor</option>
+              <option value="numero">Número grande</option>
+              <option value="grafica">Gráfica</option>
+            </select></div>
+          <div class="field"><label>Medidor desde</label><input name="gaugeMin" inputmode="decimal" placeholder="auto"></div>
+          <div class="field"><label>Medidor hasta</label><input name="gaugeMax" inputmode="decimal" placeholder="auto"></div>
+        </div>
+        <label class="tm-check"><input type="checkbox" name="featured"> ☆ Destacar en el Tablero general</label>
         <label class="tm-check"><input type="checkbox" name="hidden"> Ocultar en el portal de clientes</label>
         <div class="hint">Al pasar a crítico se envía una alerta por los canales de Alertas (Telegram, webhooks), y otra cuando se normaliza.</div>
         <div class="error" id="tm-m-error"></div>
@@ -81,6 +95,7 @@
 
   <div class="toast hidden" id="tm-toast"></div>
   <script src="zoom.js"></script>
+  <script src="kpi-ui.js"></script>
   <script src="telemetria.js"></script>
 </body>
 </html>

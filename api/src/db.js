@@ -273,6 +273,23 @@ ${SERVICES_TABLE('services')}
       PRIMARY KEY (machine_id, key, ts)
     ) WITHOUT ROWID;
   `);
+  db.exec(`
+    -- Tablero (v2.8): disponibilidad por día y equipo (minutos muestreados en línea / total) y registro de alertas
+    CREATE TABLE IF NOT EXISTS kpi_uptime (
+      day         TEXT NOT NULL,                  -- AAAA-MM-DD en la zona horaria de las alertas
+      machine_id  TEXT NOT NULL,
+      online      INTEGER NOT NULL DEFAULT 0,
+      total       INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, machine_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS alert_log (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts          INTEGER NOT NULL,
+      machine_id  TEXT,
+      type        TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS alert_log_ts ON alert_log (ts);
+  `);
   migrate(db);
   db.exec(`
     -- Accesos a servicios privados (stcp): la máquina visitante abre bind_port en su equipo
@@ -389,6 +406,13 @@ function migrate(db) {
 
   const evCols = new Set(db.prepare('PRAGMA table_info(events)').all().map((c) => c.name));
   if (!evCols.has('actor')) db.exec('ALTER TABLE events ADD COLUMN actor TEXT'); // usuario que hizo el cambio
+
+  // Tablero (v2.8): cómo se muestra cada métrica (medidor, número grande o gráfica) y si va al Tablero general
+  const tmCols = new Set(db.prepare('PRAGMA table_info(tm_metrics)').all().map((c) => c.name));
+  if (!tmCols.has('widget')) db.exec("ALTER TABLE tm_metrics ADD COLUMN widget TEXT NOT NULL DEFAULT 'auto'");
+  if (!tmCols.has('gauge_min')) db.exec('ALTER TABLE tm_metrics ADD COLUMN gauge_min REAL');
+  if (!tmCols.has('gauge_max')) db.exec('ALTER TABLE tm_metrics ADD COLUMN gauge_max REAL');
+  if (!tmCols.has('featured')) db.exec('ALTER TABLE tm_metrics ADD COLUMN featured INTEGER NOT NULL DEFAULT 0');
 
   // El cliente era un texto libre en cada máquina: se crean los clientes y se enlazan por nombre
   const orphans = db.prepare("SELECT DISTINCT client FROM machines WHERE client_id IS NULL AND TRIM(client) <> ''").all();
@@ -729,7 +753,7 @@ class Store {
     return this.getTmMetric(machineId, key);
   }
   updateTmMetric(machineId, key, fields) {
-    const cols = ['label', 'unit', 'topic', 'warn_low', 'warn_high', 'crit_low', 'crit_high', 'status', 'hidden', 'position', 'last_ts', 'last_value'];
+    const cols = ['label', 'unit', 'topic', 'warn_low', 'warn_high', 'crit_low', 'crit_high', 'status', 'hidden', 'position', 'last_ts', 'last_value', 'widget', 'gauge_min', 'gauge_max', 'featured'];
     const sets = []; const values = [];
     for (const k of cols) if (fields[k] !== undefined) { sets.push(`${k} = ?`); values.push(fields[k]); }
     if (sets.length) this.db.prepare(`UPDATE tm_metrics SET ${sets.join(', ')} WHERE machine_id = ? AND key = ?`).run(...values, machineId, key);
@@ -754,6 +778,27 @@ class Store {
     return this.db.prepare('SELECT ts, avg, min, max, n FROM tm_samples WHERE machine_id = ? AND key = ? AND ts >= ? AND ts <= ? ORDER BY ts').all(machineId, key, from, to);
   }
   pruneTmSamples(olderThan) { return this.db.prepare('DELETE FROM tm_samples WHERE ts < ?').run(olderThan).changes; }
+
+  // ---------- Tablero (v2.8) ----------
+  addUptime(day, machineId, online) {
+    this.db.prepare(`INSERT INTO kpi_uptime (day, machine_id, online, total) VALUES (?, ?, ?, 1)
+      ON CONFLICT (day, machine_id) DO UPDATE SET online = online + excluded.online, total = total + 1`).run(day, machineId, online ? 1 : 0);
+  }
+  uptimeSince(day) { return this.db.prepare('SELECT day, machine_id, online, total FROM kpi_uptime WHERE day >= ?').all(day); }
+  logAlert(ts, machineId, type) { this.db.prepare('INSERT INTO alert_log (ts, machine_id, type) VALUES (?, ?, ?)').run(ts, machineId ?? null, type); }
+  alertsSince(ts) { return this.db.prepare('SELECT ts, machine_id, type FROM alert_log WHERE ts >= ? ORDER BY ts').all(ts); }
+  /** Fallas abiertas o que se abrieron o resolvieron desde ts (para el Tablero). */
+  incidentsForBoard(ts) {
+    return this.db.prepare("SELECT * FROM incidents WHERE status IN ('abierta','en_proceso') OR created_at >= ? OR resolved_at >= ?").all(ts, ts);
+  }
+  eventsOfKinds(kinds, since, limit = 2000) {
+    const marks = kinds.map(() => '?').join(',');
+    return this.db.prepare(`SELECT * FROM events WHERE kind IN (${marks}) AND ts >= ? ORDER BY id DESC LIMIT ?`).all(...kinds, since, limit);
+  }
+  pruneKpi(beforeDay, beforeTs) {
+    this.db.prepare('DELETE FROM kpi_uptime WHERE day < ?').run(beforeDay);
+    this.db.prepare('DELETE FROM alert_log WHERE ts < ?').run(beforeTs);
+  }
 
   getDcSensor(id) { return this.db.prepare('SELECT * FROM dc_sensors WHERE id = ?').get(id) || null; }
   getDcSensorByKey(machineId, key) { return this.db.prepare('SELECT * FROM dc_sensors WHERE machine_id IS ? AND key = ?').get(machineId ?? null, key) || null; }

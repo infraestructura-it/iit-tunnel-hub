@@ -402,6 +402,25 @@ Las Raspberry con telemetría (cliente `iit-telemetria.py` o agente `iit-agente`
 
 La Pi 2, 3 y 4 no tienen medidor en su entrada: solo saben si bajó del umbral. En la ventana Telemetría, la cabecera del equipo muestra un resumen ⚡ (*Alimentación correcta*, *Hubo bajo voltaje desde el arranque* o *Bajo voltaje ahora: revise la fuente y el cable*), y las alarmas llegan por los canales de Alertas como cualquier métrica crítica. El agente envía también la temperatura de la CPU.
 
+## Tablero de operación (v2.8)
+
+Ítem **◔ Tablero** del menú (pestaña nueva): los indicadores de toda la operación en tarjetas estilo KPI, pensado también para una **TV o kiosco** (botón **▣ Modo TV** o `tablero.html?tv=1`: pantalla completa, sin barra, con reloj; se actualiza cada 15 s).
+
+| Tarjeta | Qué muestra |
+|---|---|
+| Hoy | Medidor de **disponibilidad** de los equipos (minutos en línea / minutos muestreados, contra ayer), equipos en línea y **tiempo medio de resolución** de fallas (7 días contra los 7 anteriores) |
+| Alertas por tipo | Alertas de problema de los últimos 7 días (equipo fuera, telemetría, Datacenter, SNMP, GPIO, servidor, respaldo) y las de hoy contra ayer |
+| Actividad reciente | Fallas abiertas/resueltas, desconexiones, sesiones remotas, relés accionados, respaldos (solo personal) |
+| Fallas | Abiertas, nuevas y resueltas hoy contra ayer |
+| Fallas y alertas · 7 días | Gráfica por día y la disponibilidad de cada día |
+| Datacenter | Sensores en normal, en aviso, en crítico y sin datos, y los peores |
+| Sesiones remotas · Equipos fuera de línea · Fallas por cliente | Resumen de la semana |
+| Telemetría destacada | Las métricas marcadas con **☆ Destacar en el Tablero** (en la ventana Telemetría), como medidor o número grande |
+
+La disponibilidad se muestrea cada minuto (`KPI_SAMPLE_SECONDS`) con los equipos **habilitados que ya se conectaron alguna vez**; si frps no responde ese minuto no se cuenta. Los días van en la zona horaria de las alertas (`TZ_ALERTS`). Se guardan 90 días.
+
+En **Telemetría**, cada equipo muestra arriba sus métricas como **medidores** (porcentajes y valores con umbrales) y **números grandes** (tiempo encendido, banderas SÍ/No, o lo que elija), con la variación en el rango elegido; el resto sigue como tarjetas con gráfica. En los ajustes de cada métrica: **Mostrar como** (automático, medidor, número grande o gráfica), el rango del medidor y *Destacar en el Tablero general*. El **panel principal** lleva una franja de indicadores (disponibilidad, fallas, alertas, métricas fuera de rango, sensores) que abre el Tablero.
+
 ## Diagrama del Datacenter (Tier I)
 
 La ventana **Datacenter** abre en la pestaña **Diagrama**: un centro de datos Tier I (una sola ruta de energía y de refrigeración) en dos vistas, con cada equipo pintado según su estado en vivo:
@@ -542,7 +561,8 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | GET | `/api/telemetry/:id` · `/api/telemetry/:id/series?keys=a,b&range=24h` | Detalle del equipo · series `[ts, prom, mín, máx]` (`range`: 1h, 6h, 12h, 24h, 48h, 7d, 30d; máx. 8 métricas) |
 | POST | `/api/telemetry/:id/credentials` | Activa la telemetría o rota la clave MQTT; devuelve `password` una sola vez |
 | PATCH | `/api/telemetry/:id` | `{enabled:false}`: desactiva y cierra sus conexiones MQTT |
-| PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position}` · borrar la métrica y su historial |
+| PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position, widget, gaugeMin, gaugeMax, featured}` · borrar la métrica y su historial |
+| GET | `/api/tablero` | Indicadores de la operación (disponibilidad, fallas, alertas, Datacenter, telemetría destacada; el personal además ve actividad y sesiones remotas). Respeta la visibilidad por cliente |
 | GET / PUT | `/api/dc/diagram/:id` · `/api/dc/diagram/:id/elements/:el` | Diagrama Tier I de una sede (estado en vivo) · nombre, oculto y fuentes de un equipo `{label, hidden, links:[{type: dc\|cam\|tm\|gpio, machineId, ref}]}` |
 | GET | `/api/dc/diagram/:id/sources` | Sensores, cámaras, métricas y GPIO que se pueden vincular |
 | GET | `/api/control` · `/api/control/:id` | Equipos con su agente y conteos · pines (valor en vivo, contadores), sensores y chip de un equipo |

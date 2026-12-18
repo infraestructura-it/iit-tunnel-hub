@@ -236,6 +236,7 @@ async function refresh() {
     ]);
     Object.assign(state, { summary, machines, events, snmp, groups, clients });
     renderSummary();
+    loadKpiStrip();
     renderGroupBar();
     renderMachines();
     renderEvents();
@@ -244,6 +245,33 @@ async function refresh() {
   } catch (err) {
     if (state.token) toast(err.message, true);
   }
+}
+
+// ---------- franja de indicadores (Tablero v2.8) ----------
+
+let kpiAt = 0;
+/** Indicadores de la operación arriba de la tabla (cada 30 s; el panel refresca cada 5 s). */
+async function loadKpiStrip(force = false) {
+  if (!window.IITKpi || (!force && Date.now() - kpiAt < 30_000)) return;
+  kpiAt = Date.now();
+  let d;
+  try { d = await api('GET', '/tablero'); } catch { return; }
+  const K = window.IITKpi;
+  const disp = d.equipos.disponibilidad;
+  const dst = disp.hoy == null ? 'off' : disp.hoy >= 99 ? 'ok' : disp.hoy >= 95 ? 'warn' : 'crit';
+  const f = d.fallas; const a = d.alertas; const t = d.telemetria; const dc = d.datacenter;
+  const item = (cls, val, lbl, sub, extra = '') => `<a class="ks-item ${cls}" href="tablero.html" target="_blank" rel="noopener">${extra}<div><div class="ks-val">${val}</div><div class="ks-lbl">${lbl}</div><div class="ks-sub">${sub}</div></div></a>`;
+  $('#kpi-strip').innerHTML = [
+    item(dst, disp.hoy == null ? '—' : `${K.num(disp.hoy, 1)}<small>%</small>`, 'Disponibilidad hoy',
+      disp.hoy == null ? '<span class="kd none">midiendo…</span>' : K.delta(disp.hoy, disp.ayer, { mode: 'pp' }),
+      `<div class="ks-g">${K.gauge({ value: disp.hoy, min: 80, max: 100, text: '', unit: '', status: dst === 'ok' ? 'ok' : dst, thresholds: { critLow: 95, warnLow: 99 }, label: 'Disponibilidad' })}</div>`),
+    item(f.abiertas ? 'warn' : 'ok', String(f.abiertas), 'Fallas abiertas', `<span class="kd none">${f.nuevasHoy} nuevas hoy · ${f.resueltasHoy} resueltas</span>`),
+    item(a.hoy ? 'warn' : 'ok', String(a.hoy), 'Alertas hoy', K.delta(a.hoy, a.ayer, { better: 'down' })),
+    item(t.criticas ? 'crit' : t.avisos ? 'warn' : 'ok', String(t.criticas + t.avisos), 'Métricas fuera de rango', `<span class="kd none">${t.criticas} crítico · ${t.avisos} aviso</span>`),
+    dc.total ? item(dc.crit ? 'crit' : dc.warn ? 'warn' : 'ok', `${dc.ok}/${dc.total}`, 'Sensores en normal', `<span class="kd none">${dc.crit} crítico · ${dc.warn} aviso</span>`) : '',
+    '<a class="ks-open" href="tablero.html" target="_blank" rel="noopener">Abrir Tablero →</a>',
+  ].join('');
+  $('#kpi-strip').classList.remove('hidden');
 }
 
 function renderSummary() {
@@ -1303,6 +1331,7 @@ function renderCitas(list) {
 
 $('#citas-btn').addEventListener('click', openCitas);
 $('#datacenter-btn').addEventListener('click', () => window.open('datacenter.html', '_blank'));
+$('#tablero-btn').addEventListener('click', () => window.open('tablero.html', '_blank'));
 $('#telemetria-btn').addEventListener('click', () => window.open('telemetria.html', '_blank'));
 $('#control-btn').addEventListener('click', () => window.open('control.html', '_blank'));
 

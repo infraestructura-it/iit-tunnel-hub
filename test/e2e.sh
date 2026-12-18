@@ -38,6 +38,7 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:19900 TELEGRAM_API_BASE=http://127.0.
 export GUACD_PORT=18822 REMOTE_PORT_BASE=26000
 export MQTT_PORT=18883 MQTT_TUNNEL_PORT=11883
 export CONTROL_SECONDS=5
+export KPI_SAMPLE_SECONDS=5
 
 API="http://127.0.0.1:$PORT/api"
 AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json")
@@ -878,6 +879,15 @@ check "umbrales inválidos → 400" '[ "$(scode admin PATCH /telemetry/$TMID/met
 api PATCH /telemetry/$TMID/metrics/temp -d '{"label":"Temperatura rack","warnHigh":28,"critHigh":30}' >/dev/null
 check "lectura crítica → estado crit y alerta tm_alert al webhook" 'tmpub "$TMPW" temp 35 && [ "$(tmval temp status)" = crit ] && wait_for "grep -q \"\\\"type\\\":\\\"tm_alert\\\"\" $WORK/hooks.log" && jq -r "select(.type==\"tm_alert\") | .text" "$WORK/hooks.log" | grep -q "Temperatura rack en crítico"'
 check "al normalizarse → tm_ok" 'tmpub "$TMPW" temp 22 && wait_for "grep -q \"\\\"type\\\":\\\"tm_ok\\\"\" $WORK/hooks.log" && [ "$(tmval temp status)" = ok ]'
+# Tablero (v2.8): KPIs de la operación, métricas destacadas y visibilidad
+check "Tablero: el hub sirve la ventana y el panel carga la franja de indicadores" '[ "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/kpi-ui.js")" = 200 ] && curl -s "http://127.0.0.1:$PORT/tablero.html" | grep -q "src=\"tablero.js\"" && for f in index.html telemetria.html tablero.html; do curl -s "http://127.0.0.1:$PORT/$f" | grep -q "src=\"kpi-ui.js\"" || exit 1; done && curl -s "http://127.0.0.1:$PORT/index.html" | grep -q "id=\"tablero-btn\""'
+check "Tablero: la alerta de telemetría cuenta en alertas por tipo y hay actividad" 'api GET /tablero > "$WORK/tb.json" && [ "$(jq ".alertas.porTipo[] | select(.tipo==\"tm_alert\") | .n" "$WORK/tb.json")" -ge 1 ] && [ "$(jq ".alertas.hoy" "$WORK/tb.json")" -ge 1 ] && jq -e ".actividad | type == \"array\"" "$WORK/tb.json" >/dev/null && jq -e ".equipos.total >= 1 and (.fallas.dias | length) == 7" "$WORK/tb.json" >/dev/null'
+check "Tablero: la disponibilidad se muestrea con frps en línea" 'wait_for_long "[ \"\$(api GET /tablero | jq .equipos.disponibilidad.hoy)\" != null ]"'
+check "métrica: forma de mostrar y rango del medidor validados" '[ "$(scode admin PATCH /telemetry/$TMID/metrics/temp -d "{\"widget\":\"torta\"}")" = 400 ] && [ "$(scode admin PATCH /telemetry/$TMID/metrics/temp -d "{\"gaugeMin\":50,\"gaugeMax\":10}")" = 400 ]'
+api PATCH /telemetry/$TMID/metrics/temp -d '{"widget":"medidor","gaugeMin":0,"gaugeMax":50,"featured":true}' >/dev/null
+check "métrica destacada: aparece en el Tablero con su medidor" '[ "$(tmval temp widget)" = medidor ] && [ "$(tmval temp gaugeMax)" = 50 ] && [ "$(api GET /tablero | jq -r ".telemetria.destacadas[] | select(.key==\"temp\") | .widget + \"/\" + .machineId")" = "medidor/$TMID" ]'
+check "Tablero del cliente: sin actividad ni sesiones y sin equipos ajenos" 'sapi h3 GET /tablero > "$WORK/tb-h3.json" && jq -e "has(\"actividad\") | not" "$WORK/tb-h3.json" >/dev/null && jq -e "has(\"sesiones\") | not" "$WORK/tb-h3.json" >/dev/null && [ "$(jq ".equipos.total" "$WORK/tb-h3.json")" = "$(sapi h3 GET /machines | jq length)" ] && [ "$(jq "[.telemetria.destacadas[] | select(.machineId==\"$TMID\")] | length" "$WORK/tb-h3.json")" = 0 ]'
+check "Tablero: el técnico o cliente no edita métricas destacadas" '[ "$(scode h3 PATCH /telemetry/$TMID/metrics/temp -d "{\"featured\":false}")" != 200 ]'
 check "la serie trae el mínimo y el máximo del minuto" '[ "$(api GET "/telemetry/$TMID/series?keys=temp&range=1h" | jq ".series.temp.points[-1][3]")" = 35 ] && [ "$(scode admin GET "/telemetry/$TMID/series?keys=temp&range=3h")" = 400 ]'
 TMDC=$(api POST /dc/sensors -d "{\"machineId\":\"$TMID\",\"kind\":\"humedad\",\"name\":\"Hum\"}" | jq -r .id)
 check "la métrica alimenta el sensor del Datacenter con la misma clave" 'tmpub "$TMPW" datos "{\"hum\":58}" && [ "$(api GET /dc/sensors | jq -r ".[]|select(.id==\"$TMDC\")|.lastValue")" = 58 ]'

@@ -180,6 +180,7 @@ class AlertMonitor {
   stop() { clearInterval(this.timer); }
 
   async notify(alert) {
+    this.kpi?.record(alert); // Tablero (v2.8): cuenta la alerta aunque no haya canal configurado
     const settings = loadSettings(this.store);
     const results = await send(settings, alert, this.tz, this.telegramBase);
     const mid = alert.machine?.id ?? null;

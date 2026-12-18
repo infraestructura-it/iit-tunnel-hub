@@ -585,3 +585,22 @@ b.ko { color: var(--red); font-weight: 500; }
 
 /* Volver al panel desde Telemetría, Control y Datacenter (v2.7.1) */
 .volver-panel { text-decoration: none; white-space: nowrap; flex: none; }
+
+/* Franja de indicadores del panel (Tablero v2.8) */
+.kpi-strip { display: flex; gap: 10px; margin: -6px 0 18px; flex-wrap: wrap; align-items: stretch; }
+.ks-item { flex: 1 1 170px; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(180deg, #121b29 0%, #0f1722 100%); color: var(--text); text-decoration: none !important; }
+.ks-item:hover { border-color: var(--line-2); }
+.ks-item:first-child { flex-basis: 230px; }
+.ks-item > div { min-width: 0; }
+.ks-sub, .ks-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ks-val { font: 700 24px/1.1 var(--display); color: #f2f6fb; }
+.ks-val small { font-size: 13px; margin-left: 2px; color: #c9d4e3; }
+.ks-item.warn .ks-val { color: var(--amber); }
+.ks-item.crit .ks-val { color: var(--red); }
+.ks-lbl { font-size: 12px; color: #c9d4e3; }
+.ks-sub { font-size: 11px; }
+.ks-g { width: 54px; flex: none; }
+.ks-g .kg { width: 54px; }
+.ks-g .kg-lim { display: none; }
+.ks-open { align-self: center; font-size: 12px; white-space: nowrap; padding: 0 6px; }
+@media (max-width: 640px) { .ks-item { flex-basis: calc(50% - 5px); } .ks-g { display: none; } }

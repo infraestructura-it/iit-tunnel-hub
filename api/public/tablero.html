@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tablero · IIT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Space+Mono&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kpi.css">
+  <link rel="stylesheet" href="tablero.css">
+</head>
+<body class="tb-page">
+  <header class="tb-bar">
+    <a class="btn small volver-panel" href="/" title="Volver al panel principal">← Panel</a>
+    <div class="brand">IIT <span>//</span> Tablero</div>
+    <div class="spacer"></div>
+    <span class="tb-status" id="tb-status"></span>
+    <button class="btn small" id="tb-tv" title="Pantalla completa para TV o kiosco (Esc para salir)">▣ Modo TV</button>
+    <button class="btn small" id="tb-refresh" title="Refrescar">↻</button>
+  </header>
+
+  <main class="tb-grid" id="tb-grid" aria-live="polite">
+    <div class="kcard tb-loading">Cargando indicadores…</div>
+  </main>
+
+  <footer class="tb-foot">
+    <div class="brand">IIT <span>//</span> Tablero de operación</div>
+    <span class="tb-foot-meta" id="tb-foot-meta"></span>
+    <span class="tb-clock" id="tb-clock"></span>
+  </footer>
+
+  <script src="kpi-ui.js"></script>
+  <script src="tablero.js"></script>
+</body>
+</html>

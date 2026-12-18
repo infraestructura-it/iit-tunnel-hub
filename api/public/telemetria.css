@@ -121,3 +121,10 @@ label.tm-check { font-size: 13px; color: var(--text); }
 .tm-power { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--green); color: var(--green); }
 .tm-power.warn { border-color: var(--amber); color: var(--amber); }
 .tm-power.crit { border-color: var(--red); color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
+
+/* Tablero (v2.8): medidores y números grandes de la métrica, estilo KPI */
+.tm-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.tm-kpis .kt { cursor: pointer; }
+.tm-kpis .kt:hover, .tm-kpis .kt:focus-visible { border-color: var(--cyan); outline: none; }
+.tm-pill.star { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 50%, transparent); }
+@media (max-width: 640px) { .tm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .tm-kpis .kt { padding: 12px 10px 10px; } .tm-kpis .kt-big { font-size: 34px; } }

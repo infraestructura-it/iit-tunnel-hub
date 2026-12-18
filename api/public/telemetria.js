@@ -95,6 +95,8 @@ async function loadSeries() {
   }
   st.series = out;
   st.seriesAt = Date.now();
+  // los números grandes muestran la variación del rango: se vuelven a dibujar con la serie
+  if (document.querySelector('.tm-kpis .kt-numero')) renderMain();
   for (const [k, s] of Object.entries(out)) {
     const el = document.querySelector(`[data-spark="${CSS.escape(k)}"]`);
     if (el) el.innerHTML = spark(s.points, d.metrics.find((m) => m.key === k));
@@ -175,16 +177,34 @@ function renderMain() {
   } else if (!d.metrics.length) {
     body = `<div class="tm-empty">${d.enabled ? 'Esperando el primer dato del equipo…' : 'La telemetría de este equipo está apagada.'}${d.enabled && isStaff() ? '<br><button class="btn small" data-act="howto" style="margin-top:12px">Ver cómo conectarlo</button>' : ''}</div>`;
   } else {
+    // Tablero (v2.8): medidores y números grandes arriba (estilo KPI); el resto, tarjetas con gráfica
     const ms = d.metrics.filter((m) => isStaff() || !m.hidden);
-    body = `<div class="tm-grid">${ms.map((m) => card(m)).join('')}</div>`;
+    const kpis = ms.filter((m) => IITKpi.widgetOf(m) !== 'grafica');
+    const rest = ms.filter((m) => IITKpi.widgetOf(m) === 'grafica');
+    const rl = (RANGES.find(([k]) => k === st.range) || [, st.range])[1];
+    body = (kpis.length ? `<div class="tm-kpis">${kpis.map((m) => tile(m, rl)).join('')}</div>` : '')
+      + (rest.length ? `<div class="tm-grid">${rest.map((m) => card(m)).join('')}</div>` : '');
   }
   main.innerHTML = head + body;
+}
+
+/** Tarjeta KPI (medidor o número grande) de una métrica. La variación es contra el inicio del rango elegido. */
+function tile(m, rl) {
+  const pts = st.series[m.key]?.points || [];
+  const prev = pts.length > 1 ? pts[0][1] : undefined;
+  const marks = `${m.featured ? '<span class="tm-pill star" title="Destacada en el Tablero general">☆</span>' : ''}${m.hidden ? '<span class="tm-pill" title="Oculta para el cliente">oculta</span>' : ''}`;
+  return IITKpi.metricTile(m, {
+    prev, vs: `en ${rl}`,
+    marks,
+    foot: `<code>${esc(m.key)}</code><span>${rel(m.ts)}</span>`,
+    attrs: `data-metric="${esc(m.key)}" role="button" tabindex="0" title="Ver historial y ajustes"`,
+  });
 }
 
 function card(m) {
   const pts = st.series[m.key]?.points || [];
   return `<button class="tm-card ${m.status} ${m.stale ? 'stale' : ''}" data-metric="${esc(m.key)}">
-    <div class="tm-card-head"><span class="tm-label">${esc(m.label)}</span>${m.hidden ? '<span class="tm-pill" title="Oculta para el cliente">oculta</span>' : ''}${m.status !== 'ok' ? `<span class="tm-pill ${m.status}">${m.status === 'crit' ? 'crítico' : 'aviso'}</span>` : ''}</div>
+    <div class="tm-card-head"><span class="tm-label">${esc(m.label)}</span>${m.featured ? '<span class="tm-pill star" title="Destacada en el Tablero general">☆</span>' : ''}${m.hidden ? '<span class="tm-pill" title="Oculta para el cliente">oculta</span>' : ''}${m.status !== 'ok' ? `<span class="tm-pill ${m.status}">${m.status === 'crit' ? 'crítico' : 'aviso'}</span>` : ''}</div>
     <div class="tm-value">${fmtMetric(m)}<small>${esc(m.unit)}</small></div>
     <div class="tm-spark" data-spark="${esc(m.key)}">${spark(pts, m)}</div>
     <div class="tm-card-foot"><code>${esc(m.key)}</code><span>${rel(m.ts)}</span></div>
@@ -253,6 +273,9 @@ async function openMetric(key) {
   f.label.value = m.label; f.unit.value = m.unit;
   for (const k of ['critLow', 'warnLow', 'warnHigh', 'critHigh']) f[k].value = m[k] ?? '';
   f.hidden.checked = m.hidden;
+  f.widget.value = m.widget || 'auto';
+  f.gaugeMin.value = m.gaugeMin ?? ''; f.gaugeMax.value = m.gaugeMax ?? '';
+  f.featured.checked = !!m.featured;
   $('#tm-m-error').textContent = '';
   f.classList.toggle('hidden', !isStaff());
   $('#tm-metric-modal').classList.remove('hidden');
@@ -290,8 +313,8 @@ const rangeButtons = (sel, attr) => RANGES.map(([k, l]) => `<button class="btn s
 $('#tm-m-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target; const d = cur();
-  const body = { label: f.label.value, unit: f.unit.value, hidden: f.hidden.checked };
-  for (const k of ['critLow', 'warnLow', 'warnHigh', 'critHigh']) body[k] = f[k].value.trim().replace(',', '.') || null;
+  const body = { label: f.label.value, unit: f.unit.value, hidden: f.hidden.checked, widget: f.widget.value, featured: f.featured.checked };
+  for (const k of ['critLow', 'warnLow', 'warnHigh', 'critHigh', 'gaugeMin', 'gaugeMax']) body[k] = f[k].value.trim().replace(',', '.') || null;
   try {
     await api('PATCH', `/telemetry/${encodeURIComponent(d.machineId)}/metrics/${encodeURIComponent(st.metric)}`, body);
     toast('Métrica guardada');
@@ -481,6 +504,10 @@ document.addEventListener('click', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
+document.addEventListener('keydown', (e) => {
+  const k = e.target.closest?.('.kt[data-metric]');
+  if (k && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openMetric(k.dataset.metric); }
+});
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => o.classList.add('hidden')); });
 $('#tm-search').addEventListener('input', renderList);
 $('#tm-only-active').addEventListener('change', () => { prefs.set('soloActivos', $('#tm-only-active').checked); renderList(); });
