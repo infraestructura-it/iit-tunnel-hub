@@ -20,7 +20,7 @@ const UPS = { nombre: 'UPS sala', host: '192.168.1.50', puerto: 23, usuario: 'ap
 
 test('buses: puertos permitidos, velocidad, paridad', () => {
   const b = PR.normalizeBus('rs485', { puerto: '/dev/ttyUSB0', baudios: 9600, paridad: 'e' });
-  assert.deepEqual(b, { id: 'rs485', name: 'ttyUSB0', port: '/dev/ttyUSB0', baud: 9600, parity: 'E', data_bits: 8, stop_bits: 1 });
+  assert.deepEqual(b, { id: 'rs485', name: 'ttyUSB0', port: '/dev/ttyUSB0', baud: 9600, parity: 'E', data_bits: 8, stop_bits: 1, gateway: null });
   assert.equal(PR.normalizeBus('x', { puerto: '/dev/serial/by-id/usb-FTDI_FT232R_A50285BI-if00-port0' }).port, '/dev/serial/by-id/usb-FTDI_FT232R_A50285BI-if00-port0');
   for (const malo of ['/etc/passwd', '/dev/sda', '/dev/ttyUSB0/../../etc', 'ttyUSB0', '/dev/serial/by-id/../x']) assert.throws(() => PR.normalizeBus('x', { puerto: malo }), /puerto/, malo);
   assert.throws(() => PR.normalizeBus('x', { puerto: '/dev/ttyUSB0', baudios: 12345 }), /baudios/);

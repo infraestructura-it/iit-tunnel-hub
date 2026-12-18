@@ -415,6 +415,15 @@ La Pi 2, 3 y 4 no tienen medidor en su entrada: solo saben si bajó del umbral. 
 
 Todo queda solo en la **red local de la sede** (el hub y el agente rechazan direcciones públicas). Las lecturas entran a **Telemetría** y al **Tablero** (`modbus.<equipo>.<registro>`, `telnet.<consulta>.<valor>`) con umbrales y alertas; un equipo que deja de responder más de 2 minutos genera una alerta.
 
+## BACnet/IP, KNX y pasarela Modbus (v2.11)
+
+En la misma ventana **⇋ Protocolos** (agente **iit-agente ≥ 1.8**):
+
+- **BACnet/IP** (pestaña *BACnet*): **Descubrir** manda Who-Is a la red de la sede y lista los controladores (UMA, chillers, tableros); **Ver objetos** trae sus entradas, salidas y valores con nombre y unidad para elegir cuáles leer. Con **COV** el equipo avisa al instante cuando un valor cambia. **Escribir** consignas y comandos con prioridad 8–16 y **liberar** la prioridad para devolver el control al equipo.
+- **KNX** (pestaña *KNX*): túnel KNXnet/IP hacia la interfaz o router IP de la sede. **Importar ETS** lee el proyecto `.knxproj` (sin contraseña) o el CSV de direcciones de grupo; cada dirección lleva su tipo de dato (DPT) para mostrar °C, %, lux, kWh… Botones ON/OFF y ✎ para accionar, **Leer** del bus y **Monitor de bus** con los telegramas en vivo.
+- **Pasarela Modbus TCP → RTU** (en el bus RS485): un SCADA o software de la sede lee los equipos RS485 por Modbus TCP a través de la Raspberry. Por defecto solo en la propia Raspberry y en solo lectura; desde la red, únicamente las IP permitidas.
+- Perfiles Modbus nuevos: PZEM-016, Schneider iEM3x55, variadores Delta y PLC Siemens LOGO! 8.
+
 ## Matter y Thread (v2.9)
 
 Ítem **⬡ Matter** del menú. Conecta al hub dispositivos **Matter** de cualquier marca (enchufes, luces, interruptores, sensores de temperatura/humedad/puerta/presencia/CO₂, medidores de energía…) por **Wi-Fi, Ethernet o Thread**, a través de la Raspberry de cada sede. Se **activa por equipo**, solo donde hace falta.
@@ -604,7 +613,14 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/protocolos/:id/equipos/:eid/escribir` | `{clave, valor}` en un registro escribible (personal, auditado) |
 | POST | `/api/protocolos/:id/leer` | Explorador: `{bus \| host+puertoTcp, unidad, funcion, dir, cant ≤ 64}` (personal) |
 | POST · PUT / DELETE | `/api/protocolos/:id/consultas` · `/:qid` | Consulta Telnet `{nombre, host, puerto, usuario, clave, comandos, patrones[], intervalo}`; la clave no se devuelve (personal) |
-| POST | `/api/protocolos/:id/terminal` | `{tipo: telnet, host, puerto}` o `{tipo: serie, bus}` ⇒ ticket de un uso para `terminal.html` (personal) |
+| POST | `/api/protocolos/:id/bacnet/descubrir` · `/bacnet/objetos` | Who-Is `{destino, puerto, segundos}` y lista de objetos `{host, puerto, instancia}` (personal) |
+| POST · PUT / DELETE | `/api/protocolos/:id/bacnet` · `/:bid` | Equipo BACnet `{nombre, host, puerto, instancia, intervalo, cov, objetos[]}` (personal) |
+| POST | `/api/protocolos/:id/bacnet/:bid/escribir` | `{clave, valor \| null, prioridad 8–16}` (personal, auditado) |
+| PUT / DELETE | `/api/protocolos/:id/knx` | Interfaz KNX/IP `{host, puerto, activo}` (personal) |
+| POST | `/api/protocolos/:id/knx/importar` | `{nombre, b64}` .knxproj o CSV de ETS ⇒ lista (no guarda) |
+| PUT · DELETE | `/api/protocolos/:id/knx/direcciones` · `/:ga` (`1-2-3`) | Guardar `{direcciones[], reemplazar}` o quitar una (personal) |
+| POST | `/api/protocolos/:id/knx/escribir` · `/knx/leer` | `{ga, valor}` / `{ga}` (personal; escribir auditado) |
+| POST | `/api/protocolos/:id/terminal` | `{tipo: telnet, host, puerto}`, `{tipo: serie, bus}` o `{tipo: knx_monitor}` ⇒ ticket de un uso para `terminal.html` (personal) |
 | GET | `/api/tablero` | Indicadores de la operación (disponibilidad, fallas, alertas, Datacenter, telemetría destacada; el personal además ve actividad y sesiones remotas). Respeta la visibilidad por cliente |
 | GET / PUT | `/api/dc/diagram/:id` · `/api/dc/diagram/:id/elements/:el` | Diagrama Tier I de una sede (estado en vivo) · nombre, oculto y fuentes de un equipo `{label, hidden, links:[{type: dc\|cam\|tm\|gpio, machineId, ref}]}` |
 | GET | `/api/dc/diagram/:id/sources` | Sensores, cámaras, métricas y GPIO que se pueden vincular |

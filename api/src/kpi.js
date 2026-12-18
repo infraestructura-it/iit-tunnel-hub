@@ -29,7 +29,7 @@ const ALERT_TYPES = {
 
 /** Eventos que aparecen en "Actividad reciente". */
 const FEED_KINDS = ['falla_abierta', 'falla_resuelta', 'desconectada', 'reconectada', 'sesion_remota', 'gpio_salida', 'gpio_local',
-  'snmp_alerta', 'snmp_normal', 'matter_accion', 'matter_emparejado', 'matter_sin_respuesta', 'protocolo_escritura', 'protocolo_sin_respuesta', 'terminal_protocolo', 'servidor_caido', 'servidor_recuperado', 'respaldo_fallido', 'telemetria_activada', 'cita_creada'];
+  'snmp_alerta', 'snmp_normal', 'matter_accion', 'matter_emparejado', 'matter_sin_respuesta', 'protocolo_escritura', 'protocolo_sin_respuesta', 'terminal_protocolo', 'bacnet_escritura', 'knx_escritura', 'monitor_knx', 'servidor_caido', 'servidor_recuperado', 'respaldo_fallido', 'telemetria_activada', 'cita_creada'];
 
 // ---------- fechas en la zona horaria del hub ----------
 

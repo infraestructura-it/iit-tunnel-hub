@@ -16,6 +16,8 @@
     <div class="brand">IIT <span>//</span> Protocolos</div>
     <div class="tm-ranges" id="pr-tabs" role="tablist" aria-label="Protocolo">
       <button class="btn small active" data-tab="modbus" role="tab">RS485 · Modbus</button>
+      <button class="btn small" data-tab="bacnet" role="tab">BACnet</button>
+      <button class="btn small" data-tab="knx" role="tab">KNX</button>
       <button class="btn small" data-tab="telnet" role="tab">Telnet</button>
     </div>
     <div class="spacer"></div>
@@ -47,6 +49,16 @@
           <div class="field"><label>Paridad</label><select name="paridad"><option value="N">Ninguna (N)</option><option value="E">Par (E)</option><option value="O">Impar (O)</option></select></div>
           <div class="field"><label>Datos</label><select name="datos"><option>8</option><option>7</option></select></div>
           <div class="field"><label>Parada</label><select name="parada"><option>1</option><option>2</option></select></div>
+        </div>
+        <h4>Pasarela Modbus TCP → RTU <small class="hint">un SCADA o software de la sede lee el bus por la red</small></h4>
+        <label class="tm-check"><input type="checkbox" name="gw" id="pr-gw-on"> Publicar este bus como servidor Modbus TCP en la Raspberry</label>
+        <div id="pr-gw" class="hidden">
+          <div class="row">
+            <div class="field"><label>Puerto TCP</label><input name="gwPuerto" inputmode="numeric" value="5020"></div>
+            <div class="field" style="flex:2"><label>Acceso</label><select name="gwAcceso" id="pr-gw-acc"><option value="equipo">Solo la propia Raspberry (127.0.0.1)</option><option value="red">Red de la sede (IP permitidas)</option></select></div>
+          </div>
+          <div class="field pr-gw-red hidden"><label>IP o redes permitidas</label><input name="gwPermitidas" placeholder="192.168.1.20, 192.168.1.0/24"><div class="hint">Modbus TCP no tiene usuario ni clave: solo esas direcciones pueden conectarse.</div></div>
+          <label class="tm-check"><input type="checkbox" name="gwSoloLectura" checked> Solo lectura (rechaza escrituras: funciones 5, 6, 15 y 16)</label>
         </div>
         <div class="actions"><button type="button" class="btn danger" id="pr-bus-del">Quitar bus</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
       </form>
@@ -107,10 +119,14 @@
     <div class="modal pr-modal narrow">
       <div class="tm-modal-head"><div><h2 id="pr-w-title">Escribir</h2><div class="sub" id="pr-w-sub"></div></div><button class="btn icon" data-close>✕</button></div>
       <form id="pr-write-form" autocomplete="off">
-        <div class="field" id="pr-w-num"><label>Valor</label><input name="valor" inputmode="decimal" required></div>
+        <div class="row">
+          <div class="field" id="pr-w-num"><label>Valor</label><input name="valor" inputmode="decimal" required></div>
+          <div class="field hidden" id="pr-w-prio"><label>Prioridad BACnet</label><select name="prioridad"><option value="8">8 · operador manual</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option value="16">16 · la más baja</option></select></div>
+        </div>
+        <div class="hint hidden" id="pr-w-hint"></div>
         <div class="pr-w-coil hidden" id="pr-w-coil"><button type="button" class="btn" data-v="0">Apagar (0)</button><button type="button" class="btn primary" data-v="1">Encender (1)</button></div>
         <div class="hint">Queda registrado en la actividad con su usuario.</div>
-        <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" id="pr-w-send">Escribir</button></div>
+        <div class="actions"><button type="button" class="btn hidden" id="pr-w-release" title="Escribe NULL en esa prioridad: el equipo vuelve a su control normal">Liberar prioridad</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" id="pr-w-send">Escribir</button></div>
       </form>
     </div>
   </div>
@@ -148,6 +164,102 @@
         <div class="row"><div class="field" style="flex:3"><label>IP o nombre</label><input name="host" required maxlength="253" placeholder="192.168.1.50"></div><div class="field"><label>Puerto</label><input name="puerto" value="23" inputmode="numeric"></div></div>
         <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Abrir</button></div>
       </form>
+    </div>
+  </div>
+
+  <!-- Descubrir BACnet -->
+  <div id="pr-disc-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2>Descubrir equipos BACnet</h2><div class="sub">La Raspberry pregunta “¿quién está?” (Who-Is) en la red de la sede y lista los controladores que responden.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-disc-form" autocomplete="off">
+        <div class="row">
+          <div class="field" style="flex:2"><label>Destino</label><input name="destino" value="255.255.255.255"><div class="hint">255.255.255.255 = toda la red local; o la difusión de la red (192.168.1.255) o la IP de un equipo.</div></div>
+          <div class="field"><label>Puerto UDP</label><input name="puerto" value="47808" inputmode="numeric"></div>
+          <div class="field"><label>Esperar (s)</label><input name="segundos" value="3" inputmode="numeric"></div>
+        </div>
+        <div class="actions"><span class="spacer"></span><button class="btn primary">Buscar</button></div>
+      </form>
+      <div id="pr-disc-out"></div>
+    </div>
+  </div>
+
+  <!-- Equipo BACnet -->
+  <div id="pr-bac-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2 id="pr-bac-title">Equipo BACnet</h2><div class="sub">Controlador BACnet/IP de la red de la sede (UMA, chiller, tablero, medidor). Se lee el valor presente (Present_Value) de cada objeto.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-bac-form" autocomplete="off">
+        <div class="row">
+          <div class="field" style="flex:2"><label>Nombre</label><input name="nombre" maxlength="40" required placeholder="UMA piso 2"></div>
+          <div class="field" style="flex:2"><label>IP (red de la sede)</label><input name="host" required maxlength="253" placeholder="192.168.1.60"></div>
+          <div class="field"><label>Puerto UDP</label><input name="puerto" value="47808" inputmode="numeric"></div>
+          <div class="field"><label>Instancia</label><input name="instancia" inputmode="numeric" required placeholder="1201"></div>
+          <div class="field"><label>Cada (s)</label><input name="intervalo" value="60" inputmode="numeric"></div>
+        </div>
+        <label class="tm-check"><input type="checkbox" name="cov"> Avisos de cambio (COV): el equipo avisa al instante cuando un valor cambia</label>
+        <label class="tm-check"><input type="checkbox" name="activo" checked> Leer este equipo</label>
+        <h4>Objetos <small class="hint">“Descubrir” los trae con su nombre y unidad</small></h4>
+        <div class="pr-regs-wrap"><table class="pr-regs"><thead><tr><th>Clave</th><th>Nombre</th><th>Tipo</th><th>Instancia</th><th>Unidad</th><th title="Se puede escribir desde el panel">✎</th><th>Prioridad</th><th></th></tr></thead><tbody id="pr-objs"></tbody></table></div>
+        <button type="button" class="btn small" id="pr-obj-add">＋ Objeto</button>
+        <div class="actions"><button type="button" class="btn danger" id="pr-bac-del">Quitar equipo</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interfaz KNX -->
+  <div id="pr-knx-modal" class="overlay hidden">
+    <div class="modal pr-modal narrow">
+      <div class="tm-modal-head"><div><h2>Interfaz KNX/IP</h2><div class="sub">Interfaz o router KNXnet/IP de la sede (túnel). Usa uno de sus túneles libres.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-knx-form" autocomplete="off">
+        <div class="row"><div class="field" style="flex:3"><label>IP</label><input name="host" required maxlength="253" placeholder="192.168.1.70"></div><div class="field"><label>Puerto UDP</label><input name="puerto" value="3671" inputmode="numeric"></div></div>
+        <label class="tm-check"><input type="checkbox" name="activo" checked> Conectar</label>
+        <div class="actions"><button type="button" class="btn danger" id="pr-knx-del">Quitar KNX</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dirección de grupo -->
+  <div id="pr-ga-modal" class="overlay hidden">
+    <div class="modal pr-modal">
+      <div class="tm-modal-head"><div><h2 id="pr-ga-title">Dirección de grupo</h2><div class="sub">Luces, persianas, climatización, sensores… con el tipo de dato (DPT) que usa en ETS.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-ga-form" autocomplete="off">
+        <div class="row">
+          <div class="field"><label>Dirección</label><input name="ga" required placeholder="1/2/3" maxlength="9"></div>
+          <div class="field" style="flex:3"><label>Nombre</label><input name="nombre" maxlength="60" placeholder="Luz recepción"></div>
+        </div>
+        <div class="row">
+          <div class="field" style="flex:3"><label>Tipo de dato (DPT)</label><select name="dpt" id="pr-ga-dpt"></select></div>
+          <div class="field"><label>Unidad</label><input name="unidad" maxlength="10"></div>
+          <div class="field"><label>Clave</label><input name="clave" maxlength="24" placeholder="automática"></div>
+        </div>
+        <div class="row">
+          <label class="tm-check"><input type="checkbox" name="escribible"> Se puede accionar desde el panel</label>
+          <label class="tm-check"><input type="checkbox" name="telemetria"> Guardar en Telemetría</label>
+          <div class="field"><label>Leer cada (s)</label><input name="leer" value="0" inputmode="numeric"><div class="hint">0 = solo escuchar el bus</div></div>
+        </div>
+        <div class="actions"><button type="button" class="btn danger" id="pr-ga-del">Quitar</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Importar ETS -->
+  <div id="pr-imp-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2>Importar direcciones de ETS</h2><div class="sub">Proyecto <b>.knxproj</b> (sin contraseña) o el <b>CSV</b> de direcciones de grupo que exporta ETS. Nada se guarda hasta que confirme.</div></div><button class="btn icon" data-close>✕</button></div>
+      <div class="row"><input type="file" id="pr-imp-file" accept=".knxproj,.csv,.txt"></div>
+      <div id="pr-imp-out"></div>
+      <div class="actions hidden" id="pr-imp-actions">
+        <label class="tm-check"><input type="checkbox" id="pr-imp-replace"> Reemplazar la lista actual</label>
+        <span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button type="button" class="btn primary" id="pr-imp-save">Agregar las elegidas</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Monitor de bus KNX -->
+  <div id="pr-mon-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2>Monitor de bus KNX</h2><div class="sub" id="pr-mon-sub">Telegramas en vivo (máx. 50 por segundo).</div></div><button class="btn icon" data-close>✕</button></div>
+      <div class="row pr-mon-bar"><input id="pr-mon-filter" placeholder="Filtrar por dirección, nombre u origen…"><button type="button" class="btn small" id="pr-mon-pause">Pausar</button><button type="button" class="btn small" id="pr-mon-clear">Limpiar</button></div>
+      <div class="pr-mon-wrap"><table class="pr-exp pr-mon"><thead><tr><th>Hora</th><th>Origen</th><th>Destino</th><th>Nombre</th><th>Tipo</th><th>Datos</th><th>Valor</th></tr></thead><tbody id="pr-mon-rows"></tbody></table></div>
     </div>
   </div>
 

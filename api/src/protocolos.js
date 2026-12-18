@@ -7,10 +7,15 @@
 // "proto_lecturas" (que entran a Telemetría como iit/<id>/modbus y iit/<id>/telnet) y "proto_estado".
 // Escribir, leer un rango (explorador) y las terminales (Telnet / serie en el navegador) son peticiones al
 // agente. Telnet y Modbus TCP solo hacia la red local de la sede (lo verifica el agente al resolver).
+//
+// v2.11 (agente ≥ 1.8): BACnet/IP (descubrir, leer, escribir con prioridad, COV), KNX (túnel KNXnet/IP,
+// direcciones de grupo con su DPT, importar de ETS, monitor de bus) y pasarela Modbus TCP → RTU por bus.
+// Validaciones y catálogos en protocolos-bk.js.
 
 const crypto = require('node:crypto');
+const BK = require('./protocolos-bk');
 
-class HttpErr extends Error { constructor(status, message) { super(message); this.status = status; } }
+const { HttpErr } = BK;
 const bad = (m) => new HttpErr(400, m);
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -47,7 +52,48 @@ const PROFILES = {
       { clave: 'humedad', nombre: 'Humedad', funcion: 4, dir: 2, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: '%', escribible: false },
     ],
   },
+  'pzem-016': {
+    nombre: 'Peacefair PZEM-016 / PZEM-004T v3 (medidor monofásico)', serie: { baudios: 9600, paridad: 'N', datos: 8, parada: 1 }, unidad: 1,
+    registros: [
+      { clave: 'voltaje', nombre: 'Voltaje', funcion: 4, dir: 0, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: 'V', escribible: false },
+      { clave: 'corriente', nombre: 'Corriente', funcion: 4, dir: 1, formato: 'u32', orden: 'cdab', escala: 0.001, offset: 0, unidad: 'A', escribible: false },
+      { clave: 'potencia', nombre: 'Potencia activa', funcion: 4, dir: 3, formato: 'u32', orden: 'cdab', escala: 0.1, offset: 0, unidad: 'W', escribible: false },
+      { clave: 'energia', nombre: 'Energía', funcion: 4, dir: 5, formato: 'u32', orden: 'cdab', escala: 0.001, offset: 0, unidad: 'kWh', escribible: false },
+      { clave: 'frecuencia', nombre: 'Frecuencia', funcion: 4, dir: 7, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: 'Hz', escribible: false },
+      { clave: 'fp', nombre: 'Factor de potencia', funcion: 4, dir: 8, formato: 'u16', orden: 'abcd', escala: 0.01, offset: 0, unidad: '', escribible: false },
+    ],
+  },
+  'schneider-iem3x55': {
+    nombre: 'Schneider iEM3155 / iEM3255 (medidor trifásico; verifique con el manual)', serie: { baudios: 19200, paridad: 'E', datos: 8, parada: 1 }, unidad: 1,
+    registros: [f32('i_l1', 'Corriente L1', 2999, 'A', 3), f32('v_l1n', 'Voltaje L1-N', 3027, 'V', 3), f32('v_prom', 'Voltaje promedio L-N', 3035, 'V', 3),
+      f32('potencia', 'Potencia activa total', 3059, 'kW', 3), f32('fp', 'Factor de potencia', 3083, '', 3), f32('frecuencia', 'Frecuencia', 3109, 'Hz', 3)],
+  },
+  'delta-vfd': {
+    nombre: 'Variador Delta VFD-E / MS300 / C2000 (verifique con el manual)', serie: { baudios: 9600, paridad: 'N', datos: 8, parada: 2 }, unidad: 1,
+    registros: [
+      { clave: 'consigna_hz', nombre: 'Frecuencia de consigna', funcion: 3, dir: 0x2001, formato: 'u16', orden: 'abcd', escala: 0.01, offset: 0, unidad: 'Hz', escribible: true },
+      { clave: 'salida_hz', nombre: 'Frecuencia de salida', funcion: 3, dir: 0x2103, formato: 'u16', orden: 'abcd', escala: 0.01, offset: 0, unidad: 'Hz', escribible: false },
+      { clave: 'corriente', nombre: 'Corriente de salida', funcion: 3, dir: 0x2104, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: 'A', escribible: false },
+      { clave: 'bus_dc', nombre: 'Voltaje del bus DC', funcion: 3, dir: 0x2105, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: 'V', escribible: false },
+      { clave: 'voltaje', nombre: 'Voltaje de salida', funcion: 3, dir: 0x2106, formato: 'u16', orden: 'abcd', escala: 0.1, offset: 0, unidad: 'V', escribible: false },
+      { clave: 'falla', nombre: 'Código de falla', funcion: 3, dir: 0x2100, formato: 'u16', orden: 'abcd', escala: 1, offset: 0, unidad: '', escribible: false },
+    ],
+  },
+  'siemens-logo8': {
+    nombre: 'PLC Siemens LOGO! 8 (Modbus TCP)', transporte: 'tcp', serie: { baudios: 9600, paridad: 'N', datos: 8, parada: 1 }, unidad: 1,
+    registros: [
+      ...[1, 2, 3, 4].map((n) => ({ clave: `i${n}`, nombre: `Entrada I${n}`, funcion: 2, dir: n - 1, formato: 'bit', orden: 'abcd', escala: 1, offset: 0, unidad: '', escribible: false })),
+      ...[1, 2, 3, 4].map((n) => ({ clave: `q${n}`, nombre: `Salida Q${n}`, funcion: 1, dir: 8191 + n, formato: 'bit', orden: 'abcd', escala: 1, offset: 0, unidad: '', escribible: true })),
+      { clave: 'vw0', nombre: 'VW0', funcion: 3, dir: 0, formato: 'u16', orden: 'abcd', escala: 1, offset: 0, unidad: '', escribible: true },
+    ],
+  },
   generico: { nombre: 'Genérico (UPS, PLC, variador u otro: registros del manual del fabricante)', serie: { baudios: 9600, paridad: 'N', datos: 8, parada: 1 }, unidad: 1, registros: [] },
+};
+
+const busRow = (b) => {
+  let gateway = null;
+  try { gateway = b.gateway ? JSON.parse(b.gateway) : null; } catch {}
+  return { ...b, gateway };
 };
 
 function slug(s) {
@@ -101,6 +147,7 @@ function normalizeBus(id, b = {}) {
   return {
     id: bid, name: text(b.nombre ?? b.name ?? port.split('/').pop(), 'nombre', 40, { required: true }), port, baud, parity,
     data_bits: intIn(b.datos, 'bits de datos', 7, 8, 8), stop_bits: intIn(b.parada, 'bits de parada', 1, 2, 1),
+    gateway: BK.normalizeGateway(b.pasarela),
   };
 }
 
@@ -199,6 +246,7 @@ class ProtocolosService {
     this.labeled = new Set();
     this.tickets = new Map();   // terminales: ticket → { machineId, actor, open, exp }
     this.sessions = new Map();  // sesión → { ws, machineId, actor, start, label }
+    this.monitors = new Map();  // monitor KNX: sesión → { ws, machineId, actor, start, n }
     this.stats = { lecturas: 0, escrituras: 0, terminales: 0 };
     this.#schema();
   }
@@ -227,23 +275,52 @@ class ProtocolosService {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (machine_id, id)
       );
+      CREATE TABLE IF NOT EXISTS proto_bacnet (
+        machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        id TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, instance INTEGER NOT NULL,
+        interval INTEGER NOT NULL, cov INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+        objects TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL,
+        PRIMARY KEY (machine_id, id)
+      );
+      CREATE TABLE IF NOT EXISTS proto_knx (
+        machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+        host TEXT NOT NULL, port INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS proto_knx_addresses (
+        machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        ga TEXT NOT NULL, name TEXT NOT NULL, dpt TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', clave TEXT NOT NULL,
+        writable INTEGER NOT NULL DEFAULT 0, telemetry INTEGER NOT NULL DEFAULT 0, read_interval INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (machine_id, ga)
+      );
     `);
+    const cols = this.db.prepare('PRAGMA table_info(proto_buses)').all().map((c) => c.name);
+    if (!cols.includes('gateway')) this.db.exec("ALTER TABLE proto_buses ADD COLUMN gateway TEXT NOT NULL DEFAULT ''");
   }
 
   // ---------- datos ----------
 
-  buses(m) { return this.db.prepare('SELECT * FROM proto_buses WHERE machine_id = ? ORDER BY id').all(m); }
-  bus(m, id) { return this.db.prepare('SELECT * FROM proto_buses WHERE machine_id = ? AND id = ?').get(m, String(id)) || null; }
+  buses(m) { return this.db.prepare('SELECT * FROM proto_buses WHERE machine_id = ? ORDER BY id').all(m).map(busRow); }
+  bus(m, id) { const b = this.db.prepare('SELECT * FROM proto_buses WHERE machine_id = ? AND id = ?').get(m, String(id)); return b ? busRow(b) : null; }
+  bacnetDevices(m) { return this.db.prepare('SELECT * FROM proto_bacnet WHERE machine_id = ? ORDER BY created_at, id').all(m).map((d) => ({ ...d, objects: JSON.parse(d.objects) })); }
+  bacnetDevice(m, id) { const d = this.db.prepare('SELECT * FROM proto_bacnet WHERE machine_id = ? AND id = ?').get(m, String(id)); return d ? { ...d, objects: JSON.parse(d.objects) } : null; }
+  knx(m) { return this.db.prepare('SELECT * FROM proto_knx WHERE machine_id = ?').get(m) || null; }
+  knxAddresses(m) {
+    const key = (ga) => ga.split('/').reduce((a, x) => a * 256 + Number(x), 0);
+    return this.db.prepare('SELECT * FROM proto_knx_addresses WHERE machine_id = ?').all(m).sort((a, b) => key(a.ga) - key(b.ga));
+  }
+  knxAddress(m, ga) { return this.db.prepare('SELECT * FROM proto_knx_addresses WHERE machine_id = ? AND ga = ?').get(m, String(ga)) || null; }
   devices(m) { return this.db.prepare('SELECT * FROM proto_devices WHERE machine_id = ? ORDER BY created_at, id').all(m).map((d) => ({ ...d, registers: JSON.parse(d.registers) })); }
   device(m, id) { const d = this.db.prepare('SELECT * FROM proto_devices WHERE machine_id = ? AND id = ?').get(m, String(id)); return d ? { ...d, registers: JSON.parse(d.registers) } : null; }
   queries(m) { return this.db.prepare('SELECT * FROM proto_queries WHERE machine_id = ? ORDER BY created_at, id').all(m).map((q) => ({ ...q, commands: JSON.parse(q.commands), patterns: JSON.parse(q.patterns) })); }
   query(m, id) { const q = this.db.prepare('SELECT * FROM proto_queries WHERE machine_id = ? AND id = ?').get(m, String(id)); return q ? { ...q, commands: JSON.parse(q.commands), patterns: JSON.parse(q.patterns) } : null; }
   counts() {
     const out = new Map();
-    const add = (sql, k) => { for (const r of this.db.prepare(sql).all()) { const o = out.get(r.machine_id) || { buses: 0, devices: 0, queries: 0 }; o[k] = r.n; out.set(r.machine_id, o); } };
+    const add = (sql, k) => { for (const r of this.db.prepare(sql).all()) { const o = out.get(r.machine_id) || { buses: 0, devices: 0, queries: 0, bacnet: 0, knx: 0 }; o[k] = r.n; out.set(r.machine_id, o); } };
     add('SELECT machine_id, COUNT(*) n FROM proto_buses GROUP BY machine_id', 'buses');
     add('SELECT machine_id, COUNT(*) n FROM proto_devices GROUP BY machine_id', 'devices');
     add('SELECT machine_id, COUNT(*) n FROM proto_queries GROUP BY machine_id', 'queries');
+    add('SELECT machine_id, COUNT(*) n FROM proto_bacnet GROUP BY machine_id', 'bacnet');
+    add('SELECT machine_id, COUNT(*) n FROM proto_knx_addresses GROUP BY machine_id', 'knx');
     return out;
   }
 
@@ -251,9 +328,10 @@ class ProtocolosService {
     const prev = this.bus(m, b.id);
     if (!prev && this.buses(m).length >= MAX_BUSES) throw bad(`máximo ${MAX_BUSES} buses por equipo`);
     if (this.buses(m).some((x) => x.port === b.port && x.id !== b.id)) throw bad('ese puerto ya está en otro bus');
-    this.db.prepare(`INSERT INTO proto_buses (machine_id, id, name, port, baud, parity, data_bits, stop_bits) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    if (b.gateway && this.buses(m).some((x) => x.id !== b.id && x.gateway?.puerto === b.gateway.puerto)) throw bad('ese puerto TCP ya lo usa la pasarela de otro bus');
+    this.db.prepare(`INSERT INTO proto_buses (machine_id, id, name, port, baud, parity, data_bits, stop_bits, gateway) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (machine_id, id) DO UPDATE SET name = excluded.name, port = excluded.port, baud = excluded.baud, parity = excluded.parity,
-      data_bits = excluded.data_bits, stop_bits = excluded.stop_bits`).run(m, b.id, b.name, b.port, b.baud, b.parity, b.data_bits, b.stop_bits);
+      data_bits = excluded.data_bits, stop_bits = excluded.stop_bits, gateway = excluded.gateway`).run(m, b.id, b.name, b.port, b.baud, b.parity, b.data_bits, b.stop_bits, b.gateway ? JSON.stringify(b.gateway) : '');
     return this.bus(m, b.id);
   }
 
@@ -274,7 +352,7 @@ class ProtocolosService {
       if (this.devices(m).length >= MAX_DEVICES) throw bad(`máximo ${MAX_DEVICES} equipos Modbus por Raspberry`);
       const base = slug(d.name);
       did = base;
-      for (let i = 2; this.device(m, did) || this.query(m, did); i++) did = `${base.slice(0, 20)}-${i}`;
+      for (let i = 2; this.device(m, did) || this.query(m, did) || this.bacnetDevice(m, did); i++) did = `${base.slice(0, 20)}-${i}`;
     }
     this.db.prepare(`INSERT INTO proto_devices (machine_id, id, name, transport, bus_id, host, tcp_port, unit, interval, timeout_ms, profile, enabled, registers, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -303,7 +381,7 @@ class ProtocolosService {
       if (this.queries(m).length >= MAX_QUERIES) throw bad(`máximo ${MAX_QUERIES} consultas Telnet por Raspberry`);
       const base = slug(q.name);
       qid = base;
-      for (let i = 2; this.query(m, qid) || this.device(m, qid); i++) qid = `${base.slice(0, 20)}-${i}`;
+      for (let i = 2; this.query(m, qid) || this.device(m, qid) || this.bacnetDevice(m, qid); i++) qid = `${base.slice(0, 20)}-${i}`;
     }
     this.db.prepare(`INSERT INTO proto_queries (machine_id, id, name, host, port, username, secret, commands, patterns, interval, enabled, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -323,7 +401,217 @@ class ProtocolosService {
     return q;
   }
 
-  #relabel(m, tipo, id) { for (const k of [...this.labeled]) if (k.startsWith(`${m}\n${tipo}.${id}.`)) this.labeled.delete(k); }
+  // ---------- BACnet ----------
+
+  saveBacnet(m, id, d) {
+    const prev = id ? this.bacnetDevice(m, id) : null;
+    if (id && !prev) throw new HttpErr(404, 'el equipo BACnet no existe');
+    let bid = prev?.id;
+    if (!bid) {
+      if (this.bacnetDevices(m).length >= BK.MAX_BACNET) throw bad(`máximo ${BK.MAX_BACNET} equipos BACnet por Raspberry`);
+      const base = slug(d.name);
+      bid = base;
+      for (let i = 2; this.bacnetDevice(m, bid) || this.device(m, bid) || this.query(m, bid); i++) bid = `${base.slice(0, 20)}-${i}`;
+    }
+    this.db.prepare(`INSERT INTO proto_bacnet (machine_id, id, name, host, port, instance, interval, cov, enabled, objects, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (machine_id, id) DO UPDATE SET name = excluded.name, host = excluded.host, port = excluded.port, instance = excluded.instance,
+      interval = excluded.interval, cov = excluded.cov, enabled = excluded.enabled, objects = excluded.objects`)
+      .run(m, bid, d.name, d.host, d.port, d.instance, d.interval, d.cov, d.enabled, JSON.stringify(d.objects), prev?.created_at || now());
+    this.#relabel(m, 'bacnet', bid);
+    return this.bacnetDevice(m, bid);
+  }
+
+  deleteBacnet(m, id) {
+    const d = this.bacnetDevice(m, id);
+    if (!d) throw new HttpErr(404, 'el equipo BACnet no existe');
+    this.db.prepare('DELETE FROM proto_bacnet WHERE machine_id = ? AND id = ?').run(m, d.id);
+    this.readings.delete(`${m}\nbacnet\n${d.id}`);
+    this.fails.delete(`${m}\nbacnet\n${d.id}`);
+    return d;
+  }
+
+  /** Who-Is desde la Raspberry: equipos BACnet de la red local. */
+  async discoverBacnet(m, b = {}) {
+    const q = { destino: BK.discoveryTarget(b.destino), puerto: intIn(b.puerto, 'puerto', 1, 65535, 47808), segundos: intIn(b.segundos, 'segundos', 1, 10, 3) };
+    const r = await this.#ask(m, { type: 'proto_bacnet_descubrir', proto: q }, (q.segundos + 12) * 1000);
+    const equipos = (Array.isArray(r?.equipos) ? r.equipos : []).slice(0, 200).map((e) => ({
+      instancia: Number(e.instancia) | 0, host: String(e.host || '').slice(0, 64), puerto: Number(e.puerto) | 0,
+      vendor: Number(e.vendor) | 0, nombre: String(e.nombre || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60),
+      configurado: this.bacnetDevices(m).some((d) => d.instance === (Number(e.instancia) | 0)),
+    }));
+    return { ...q, equipos, puertoLocal: Number(r?.puertoLocal) || null };
+  }
+
+  /** Lista de objetos de un equipo (para elegir cuáles leer). */
+  async bacnetObjects(m, b = {}) {
+    const q = { host: host(b.host), puerto: intIn(b.puerto, 'puerto', 1, 65535, 47808), instancia: intIn(b.instancia, 'instancia', 0, 4194302) };
+    const r = await this.#ask(m, { type: 'proto_bacnet_objetos', proto: q }, 40000);
+    const objetos = (Array.isArray(r?.objetos) ? r.objetos : []).slice(0, 200).filter((o) => Object.hasOwn(BK.BAC_TYPES, o.tipo)).map((o) => ({
+      tipo: o.tipo, instancia: Number(o.instancia) | 0, nombre: String(o.nombre || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60),
+      unidad: BK.BAC_UNITS[o.unidadBacnet] ?? '', valor: Number.isFinite(o.valor) ? o.valor : null, escribible: BK.BAC_WRITABLE.has(o.tipo),
+    }));
+    return { ...q, total: Number(r?.total) || objetos.length, objetos };
+  }
+
+  /** Escribe Present_Value con la prioridad del objeto (valor null = liberar esa prioridad). */
+  async writeBacnet(m, id, clave, valor, prioridad) {
+    const d = this.bacnetDevice(m, id);
+    if (!d) throw new HttpErr(404, 'el equipo BACnet no existe');
+    const o = d.objects.find((x) => x.clave === clave);
+    if (!o) throw new HttpErr(404, 'el objeto no existe');
+    if (!o.escribible) throw bad('ese objeto es de solo lectura');
+    if (!d.enabled) throw new HttpErr(409, 'el equipo está pausado');
+    const prio = intIn(prioridad, 'prioridad', 8, 16, o.prioridad);
+    let v = null;
+    if (valor !== null) {
+      v = Number(valor);
+      if (!Number.isFinite(v)) throw bad('valor numérico inválido');
+      if (['bo', 'bv'].includes(o.tipo) && v !== 0 && v !== 1) throw bad('un objeto binario se escribe con 0 o 1');
+      if (['mso', 'msv'].includes(o.tipo) && (!Number.isInteger(v) || v < 1)) throw bad('un objeto multiestado se escribe con un entero desde 1');
+    }
+    await this.#ask(m, { type: 'proto_bacnet_escribir', proto: { equipo: d.id, clave: o.clave, valor: v, prioridad: prio } }, 9000);
+    this.stats.escrituras++;
+    return { device: d, object: o, value: v, priority: prio };
+  }
+
+  // ---------- KNX ----------
+
+  saveKnx(m, k) {
+    this.db.prepare(`INSERT INTO proto_knx (machine_id, host, port, enabled, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (machine_id) DO UPDATE SET host = excluded.host, port = excluded.port, enabled = excluded.enabled, updated_at = excluded.updated_at`)
+      .run(m, k.host, k.port, k.enabled, now());
+    return this.knx(m);
+  }
+
+  deleteKnx(m) {
+    const k = this.knx(m);
+    if (!k) throw new HttpErr(404, 'KNX no está configurado');
+    this.db.prepare('DELETE FROM proto_knx WHERE machine_id = ?').run(m);
+    this.db.prepare('DELETE FROM proto_knx_addresses WHERE machine_id = ?').run(m);
+    this.readings.delete(`${m}\nknx\nbus`);
+    this.fails.delete(`${m}\nknx\nbus`);
+    for (const [sid, s] of this.monitors) if (s.machineId === m) this.#endMonitor(sid, 'se quitó KNX del equipo');
+    return k;
+  }
+
+  /** Guarda (agrega o actualiza) direcciones; con replace borra las que no vienen. */
+  saveKnxAddresses(m, list, { replace = false } = {}) {
+    if (!this.knx(m)) throw new HttpErr(409, 'configure primero la interfaz KNX');
+    if (!Array.isArray(list) || !list.length) throw bad('no hay direcciones');
+    if (list.length > BK.MAX_KNX_ADDR) throw bad(`máximo ${BK.MAX_KNX_ADDR} direcciones`);
+    const norm = list.map((a, i) => BK.normalizeKnxAddress(a, i));
+    const cur = new Map(this.knxAddresses(m).map((a) => [a.ga, a]));
+    const final = new Map(replace ? [] : cur);
+    for (const a of norm) final.set(a.ga, a);
+    if (final.size > BK.MAX_KNX_ADDR) throw bad(`máximo ${BK.MAX_KNX_ADDR} direcciones por Raspberry`);
+    const claves = new Map();
+    for (const a of final.values()) {
+      if (claves.has(a.clave)) throw bad(`clave repetida: ${a.clave} (${claves.get(a.clave)} y ${a.ga})`);
+      claves.set(a.clave, a.ga);
+    }
+    if ([...final.values()].filter((a) => a.telemetry).length > BK.MAX_KNX_TM) throw bad(`máximo ${BK.MAX_KNX_TM} direcciones con Telemetría`);
+    const ins = this.db.prepare(`INSERT INTO proto_knx_addresses (machine_id, ga, name, dpt, unit, clave, writable, telemetry, read_interval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (machine_id, ga) DO UPDATE SET name = excluded.name, dpt = excluded.dpt, unit = excluded.unit, clave = excluded.clave,
+      writable = excluded.writable, telemetry = excluded.telemetry, read_interval = excluded.read_interval`);
+    this.db.exec('BEGIN');
+    try {
+      if (replace) this.db.prepare('DELETE FROM proto_knx_addresses WHERE machine_id = ?').run(m);
+      for (const a of norm) ins.run(m, a.ga, a.name, a.dpt, a.unit, a.clave, a.writable, a.telemetry, a.read_interval);
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.#relabel(m, 'knx', '');
+    return norm.length;
+  }
+
+  deleteKnxAddress(m, ga) {
+    const a = this.knxAddress(m, BK.normalizeGA(ga));
+    if (!a) throw new HttpErr(404, 'la dirección no existe');
+    this.db.prepare('DELETE FROM proto_knx_addresses WHERE machine_id = ? AND ga = ?').run(m, a.ga);
+    return a;
+  }
+
+  async writeKnx(m, ga, valor) {
+    const k = this.knx(m);
+    if (!k || !k.enabled) throw new HttpErr(409, 'KNX no está activo en este equipo');
+    const a = this.knxAddress(m, BK.normalizeGA(ga));
+    if (!a) throw new HttpErr(404, 'la dirección no existe');
+    if (!a.writable) throw bad('esa dirección es de solo lectura');
+    const v = valor === true ? 1 : valor === false ? 0 : Number(valor);
+    if (!Number.isFinite(v)) throw bad('valor numérico inválido');
+    await this.#ask(m, { type: 'proto_knx_escribir', proto: { ga: a.ga, valor: v } }, 9000);
+    this.stats.escrituras++;
+    const rd = this.readings.get(`${m}\nknx\nbus`);
+    if (rd) rd.datos[a.clave] = v;
+    return { address: a, value: v };
+  }
+
+  async readKnx(m, ga) {
+    const k = this.knx(m);
+    if (!k || !k.enabled) throw new HttpErr(409, 'KNX no está activo en este equipo');
+    const a = this.knxAddress(m, BK.normalizeGA(ga));
+    if (!a) throw new HttpErr(404, 'la dirección no existe');
+    const r = await this.#ask(m, { type: 'proto_knx_leer', proto: { ga: a.ga } }, 8000);
+    const valor = Number.isFinite(r?.valor) ? r.valor : null;
+    if (valor !== null) {
+      const key = `${m}\nknx\nbus`;
+      const rd = this.readings.get(key) || { ts: now(), datos: {}, error: '', aviso: '' };
+      rd.datos[a.clave] = valor;
+      this.readings.set(key, rd);
+    }
+    return { ga: a.ga, valor, hex: String(r?.hex || '').slice(0, 64), origen: String(r?.src || '').slice(0, 16) };
+  }
+
+  // ---------- monitor de bus KNX ----------
+
+  #monitorCount(m) { let n = 0; for (const s of this.monitors.values()) if (s.machineId === m) n++; return n; }
+
+  #setMonitor(m) { this.remote?.agentSend(m, { type: 'proto_knx_monitor', proto: { activo: this.#monitorCount(m) > 0 } }); }
+
+  attachMonitor(ws, t, run = (fn) => fn()) {
+    const m = t.machineId;
+    if (this.#monitorCount(m) >= 3) {
+      try { ws.send(JSON.stringify({ type: 'error', message: 'ya hay 3 monitores KNX abiertos en este equipo' })); ws.close(1011, 'límite'); } catch {}
+      return;
+    }
+    const sid = crypto.randomBytes(12).toString('base64url');
+    this.monitors.set(sid, { ws, machineId: m, actor: t.actor, start: Date.now(), n: 0, run });
+    ws.on('close', () => this.#endMonitor(sid, 'cerrado desde el navegador'));
+    ws.on('message', () => {});
+    this.#setMonitor(m);
+    run(() => this.store.event(m, 'monitor_knx', 'monitor de bus KNX abierto', 0));
+    try { ws.send(JSON.stringify({ type: 'ready', label: 'Monitor de bus KNX' })); } catch {}
+  }
+
+  #endMonitor(sid, motivo) {
+    const s = this.monitors.get(sid);
+    if (!s) return;
+    this.monitors.delete(sid);
+    try { s.ws.send(JSON.stringify({ type: 'fin', motivo })); s.ws.close(1000, 'fin'); } catch {}
+    this.#setMonitor(s.machineId);
+    const secs = Math.round((Date.now() - s.start) / 1000);
+    s.run(() => this.store.event(s.machineId, 'monitor_knx_fin', `monitor de bus KNX · ${secs} s · ${s.n} telegramas · ${motivo}`, 0));
+  }
+
+  #telegram(m, p) {
+    const tipo = ['leer', 'respuesta', 'escribir'].includes(p.tipo) ? p.tipo : 'otro';
+    const dst = /^\d{1,2}\/\d\/\d{1,3}$/.test(p.dst) ? p.dst : '';
+    if (!dst) return;
+    const a = this.knxAddress(m, dst);
+    const tg = {
+      type: 'tg', ts: Number(p.ts) || Date.now(), src: /^\d{1,2}\.\d{1,2}\.\d{1,3}$/.test(p.src) ? p.src : '', dst, tipo,
+      hex: /^[0-9A-F]{0,64}$/.test(p.hex) ? p.hex : '', valor: Number.isFinite(p.valor) ? p.valor : null,
+      nombre: a?.name || '', unidad: a?.unit || '', dpt: a?.dpt || '',
+    };
+    const out = JSON.stringify(tg);
+    for (const s of this.monitors.values()) {
+      if (s.machineId !== m) continue;
+      s.n++;
+      try { s.ws.send(out); } catch {}
+    }
+  }
+
+  #relabel(m, tipo, id) { for (const k of [...this.labeled]) if (k.startsWith(`${m}\n${tipo}.${id}${id ? '.' : ''}`)) this.labeled.delete(k); }
 
   // ---------- agente ----------
 
@@ -331,8 +619,9 @@ class ProtocolosService {
 
   configFor(m) {
     const buses = this.buses(m);
+    const knx = this.knx(m);
     return {
-      buses: buses.map((b) => ({ id: b.id, puerto: b.port, baudios: b.baud, paridad: b.parity, datos: b.data_bits, parada: b.stop_bits })),
+      buses: buses.map((b) => ({ id: b.id, puerto: b.port, baudios: b.baud, paridad: b.parity, datos: b.data_bits, parada: b.stop_bits, ...(b.gateway ? { pasarela: b.gateway } : {}) })),
       equipos: this.devices(m).filter((d) => d.enabled).map((d) => ({
         id: d.id, ...(d.transport === 'rtu' ? { bus: d.bus_id } : { host: d.host, puertoTcp: d.tcp_port }),
         unidad: d.unit, intervalo: d.interval, timeout: d.timeout_ms,
@@ -343,6 +632,14 @@ class ProtocolosService {
         id: q.id, host: q.host, puerto: q.port, usuario: q.username, clave: q.secret, comandos: q.commands, intervalo: q.interval,
         patrones: q.patterns.map((p) => ({ clave: p.clave, regex: p.regex, escala: p.escala })),
       })),
+      bacnet: this.bacnetDevices(m).filter((d) => d.enabled).map((d) => ({
+        id: d.id, host: d.host, puerto: d.port, instancia: d.instance, intervalo: d.interval, cov: !!d.cov,
+        objetos: d.objects.map((o) => ({ clave: o.clave, tipo: o.tipo, instancia: o.instancia })),
+      })),
+      knx: knx && knx.enabled ? {
+        host: knx.host, puerto: knx.port,
+        direcciones: this.knxAddresses(m).map((a) => ({ ga: a.ga, clave: a.clave, dpt: a.dpt, telemetria: !!a.telemetry, escribible: !!a.writable, leer: a.read_interval })),
+      } : null,
     };
   }
 
@@ -351,10 +648,18 @@ class ProtocolosService {
     return this.remote.agentSend(m, { type: 'proto_config', proto: this.configFor(m) });
   }
 
-  onHello(m) { if (this.agentCan(m)) this.push(m); }
+  onHello(m) {
+    if (!this.agentCan(m)) return;
+    this.push(m);
+    if (this.#monitorCount(m)) this.#setMonitor(m);
+  }
+
+  /** ¿El agente entiende BACnet/KNX/pasarela? (≥ 1.8) */
+  agentCanBK(m) { const a = this.remote?.agentInfo(m); return !!(a && a.caps.includes('protocolos') && verGte(a.version, '1.8.0')); }
 
   onDisconnect(m) {
     this.live.delete(m);
+    for (const [sid, s] of this.monitors) if (s.machineId === m) this.#endMonitor(sid, 'el agente del equipo se desconectó');
     for (const [sid, s] of this.sessions) if (s.machineId === m) this.#endSession(sid, 'el agente del equipo se desconectó', null);
   }
 
@@ -377,35 +682,63 @@ class ProtocolosService {
       if (s && s.machineId === m) this.#endSession(sid, String(p.motivo || 'cerrada').slice(0, 120), { in: Number(p.bytesIn) || 0, out: Number(p.bytesOut) || 0 }, true);
       return;
     }
+    if (msg.type === 'proto_knx_tg') { this.#telegram(m, p); return; }
     if (msg.type === 'proto_estado') {
       const buses = {};
       for (const [k, v] of Object.entries(p.buses && typeof p.buses === 'object' ? p.buses : {}).slice(0, MAX_BUSES * 2)) {
         buses[String(k).slice(0, 24)] = { abierto: !!v?.abierto, terminal: !!v?.terminal, error: String(v?.error || '').slice(0, 200) };
       }
-      this.live.set(m, { at: now(), puertos: (Array.isArray(p.puertos) ? p.puertos : []).filter((x) => typeof x === 'string' && PORT_RE.test(x)).slice(0, 16), buses, terminales: Number(p.terminales) || 0 });
+      const pasarelas = {};
+      for (const [k, v] of Object.entries(p.pasarelas && typeof p.pasarelas === 'object' ? p.pasarelas : {}).slice(0, MAX_BUSES * 2)) {
+        pasarelas[String(k).slice(0, 24)] = { activo: !!v?.activo, error: String(v?.error || '').slice(0, 200), conexiones: Number(v?.conexiones) || 0, peticiones: Number(v?.peticiones) || 0, rechazadas: Number(v?.rechazadas) || 0 };
+      }
+      const bac = p.bacnet && typeof p.bacnet === 'object' ? { puertoLocal: Number(p.bacnet.puertoLocal) || null, error: String(p.bacnet.error || '').slice(0, 200) } : null;
+      const knx = p.knx && typeof p.knx === 'object' ? { conectado: !!p.knx.conectado, ia: /^\d{1,2}\.\d{1,2}\.\d{1,3}$/.test(p.knx.ia) ? p.knx.ia : '', error: String(p.knx.error || '').slice(0, 200) } : null;
+      this.live.set(m, { at: now(), puertos: (Array.isArray(p.puertos) ? p.puertos : []).filter((x) => typeof x === 'string' && PORT_RE.test(x)).slice(0, 16), buses, terminales: Number(p.terminales) || 0, pasarelas, bacnet: bac, knx });
       return;
     }
     if (msg.type === 'proto_lecturas') this.#reading(m, p);
   }
 
+  #source(m, tipo, id) {
+    if (tipo === 'modbus') { const d = this.device(m, id); return d && { id: d.id, name: d.name, items: d.registers }; }
+    if (tipo === 'telnet') { const q = this.query(m, id); return q && { id: q.id, name: q.name, items: q.patterns }; }
+    if (tipo === 'bacnet') { const d = this.bacnetDevice(m, id); return d && { id: d.id, name: d.name, items: d.objects }; }
+    if (tipo === 'knx' && id === 'bus' && this.knx(m)) {
+      return { id: 'bus', name: 'Interfaz KNX', items: this.knxAddresses(m).map((a) => ({ clave: a.clave, nombre: a.name, unidad: a.unit, telemetry: !!a.telemetry })) };
+    }
+    return null;
+  }
+
   #reading(m, p) {
-    const tipo = p.tipo === 'telnet' ? 'telnet' : p.tipo === 'modbus' ? 'modbus' : null;
+    const tipo = ['modbus', 'telnet', 'bacnet', 'knx'].includes(p.tipo) ? p.tipo : null;
     const id = String(p.id || '');
     if (!tipo) return;
-    const src = tipo === 'modbus' ? this.device(m, id) : this.query(m, id);
+    const src = this.#source(m, tipo, id);
     if (!src) return;
-    const keys = new Set((tipo === 'modbus' ? src.registers : src.patterns).map((r) => r.clave));
+    const keys = new Set(src.items.map((r) => r.clave));
     const datos = {};
     for (const [k, v] of Object.entries(p.datos && typeof p.datos === 'object' ? p.datos : {})) if (keys.has(k) && Number.isFinite(v)) datos[k] = v;
     const t = now();
     const error = p.error ? String(p.error).slice(0, 200) : '';
     const key = `${m}\n${tipo}\n${id}`;
-    this.readings.set(key, { ts: t, datos, error, aviso: p.aviso ? String(p.aviso).slice(0, 200) : '' });
+    const prev = this.readings.get(key);
+    const parcial = !!p.parcial;
+    const rd = {
+      ts: t, datos: parcial && prev ? { ...prev.datos, ...datos } : datos,
+      error: parcial && !('error' in p) && tipo !== 'knx' ? prev?.error || '' : error,
+      aviso: p.aviso ? String(p.aviso).slice(0, 200) : parcial ? prev?.aviso || '' : '',
+      ...(tipo === 'knx' ? { conectado: !!p.conectado, ia: /^\d{1,2}\.\d{1,2}\.\d{1,3}$/.test(p.ia) ? p.ia : '' } : {}),
+      ...(p.cov ? { cov: t } : prev?.cov ? { cov: prev.cov } : {}),
+    };
+    this.readings.set(key, rd);
     this.stats.lecturas++;
-    this.#health(m, tipo, src, key, error, t);
-    if (this.telemetry && Object.keys(datos).length) {
+    if (!parcial || tipo === 'knx') this.#health(m, tipo, src, key, tipo === 'knx' ? (p.conectado ? '' : error || 'sin conexión con la interfaz KNX') : error, t);
+    // a Telemetría: en KNX solo las direcciones marcadas
+    const tm = tipo === 'knx' ? Object.fromEntries(Object.entries(datos).filter(([k]) => src.items.find((a) => a.clave === k)?.telemetry)) : datos;
+    if (this.telemetry && Object.keys(tm).length) {
       try {
-        this.telemetry.ingest(m, `iit/${m}/${tipo}`, JSON.stringify({ [id]: datos }), t);
+        this.telemetry.ingest(m, `iit/${m}/${tipo}`, JSON.stringify(tipo === 'knx' ? tm : { [id]: tm }), t);
         this.#labels(m, tipo, src);
       } catch (e) { this.log.error?.(`protocolos → telemetría: ${e.message}`); }
     }
@@ -415,7 +748,7 @@ class ProtocolosService {
   #health(m, tipo, src, key, error, t) {
     const st = this.fails.get(key);
     const machine = this.store.getMachine(m);
-    const what = `${src.name} (${tipo === 'modbus' ? 'Modbus' : 'Telnet'})`;
+    const what = `${src.name} (${{ modbus: 'Modbus', telnet: 'Telnet', bacnet: 'BACnet', knx: 'KNX' }[tipo]})`;
     if (error) {
       if (!st) { this.fails.set(key, { since: t, notified: false }); return; }
       if (!st.notified && t - st.since >= FAIL_GRACE) {
@@ -433,13 +766,13 @@ class ProtocolosService {
   }
 
   #labels(m, tipo, src) {
-    for (const r of tipo === 'modbus' ? src.registers : src.patterns) {
-      const key = `${tipo}.${src.id}.${r.clave}`;
+    for (const r of src.items) {
+      const key = tipo === 'knx' ? `knx.${r.clave}` : `${tipo}.${src.id}.${r.clave}`;
       const id = `${m}\n${key}`;
       if (this.labeled.has(id)) continue;
       const met = this.store.getTmMetric(m, key);
       if (!met) continue;
-      const label = `${src.name} · ${r.nombre}`.slice(0, 80);
+      const label = (tipo === 'knx' ? r.nombre : `${src.name} · ${r.nombre}`).slice(0, 80);
       if (met.label !== label || met.unit !== r.unidad) this.store.updateTmMetric(m, key, { label, unit: r.unidad });
       this.labeled.add(id);
     }
@@ -448,6 +781,7 @@ class ProtocolosService {
   async #ask(m, obj, timeoutMs = 8000) {
     if (!this.remote?.agentOnline(m)) throw new HttpErr(409, 'el agente del equipo no está conectado');
     if (!this.agentCan(m)) throw new HttpErr(409, 'el agente del equipo no soporta Protocolos: actualícelo (iit-agente ≥ 1.7)');
+    if (/^proto_(bacnet|knx)_/.test(obj.type) && !this.agentCanBK(m)) throw new HttpErr(409, 'el agente del equipo no soporta BACnet ni KNX: actualícelo (iit-agente ≥ 1.8)');
     const r = await this.remote.agentRequest(m, obj, timeoutMs);
     if (r.type !== 'proto_ok') throw new HttpErr(502, r.message || 'el equipo no pudo hacerlo');
     return r.proto ?? null;
@@ -568,6 +902,34 @@ class ProtocolosService {
     };
   }
 
+  bacnetView(m, d, { client = false } = {}) {
+    const rd = this.readingOf(m, 'bacnet', d.id);
+    return {
+      id: d.id, name: d.name, enabled: !!d.enabled, cov: !!d.cov,
+      ...(client ? {} : { host: d.host, puerto: d.port, instancia: d.instance, intervalo: d.interval, aviso: rd?.aviso || '', covAt: rd?.cov || null }),
+      ts: rd?.ts || null, error: rd?.error || '',
+      objetos: d.objects.map((o) => ({
+        clave: o.clave, nombre: o.nombre, unidad: o.unidad, tipo: o.tipo, escribible: o.escribible, valor: rd?.datos?.[o.clave] ?? null,
+        ...(client ? {} : { instancia: o.instancia, prioridad: o.prioridad }),
+      })),
+    };
+  }
+
+  knxView(m, { client = false } = {}) {
+    const k = this.knx(m);
+    if (!k) return null;
+    const rd = this.readingOf(m, 'knx', 'bus');
+    const live = this.live.get(m)?.knx;
+    return {
+      enabled: !!k.enabled, conectado: !!(rd?.conectado ?? live?.conectado), ts: rd?.ts || null, error: rd?.error || live?.error || '',
+      ...(client ? {} : { host: k.host, puerto: k.port, ia: rd?.ia || live?.ia || '', monitores: this.#monitorCount(m) }),
+      direcciones: this.knxAddresses(m).filter((a) => !client || a.telemetry || a.writable).map((a) => ({
+        ga: a.ga, nombre: a.name, unidad: a.unit, escribible: !!a.writable, dpt: a.dpt, valor: rd?.datos?.[a.clave] ?? null,
+        ...(client ? {} : { clave: a.clave, telemetria: !!a.telemetry, leer: a.read_interval }),
+      })),
+    };
+  }
+
   view(machine, { client = false } = {}) {
     const m = machine.id;
     const ag = this.remote?.agentInfo(m) || null;
@@ -577,14 +939,29 @@ class ProtocolosService {
       agent: ag ? { online: true, version: ag.version, protocolos: ag.caps.includes('protocolos'), os: ag.os } : { online: false },
       ...(client ? {} : {
         live: l ? { at: l.at, puertos: l.puertos, buses: l.buses, terminales: l.terminales } : null,
-        buses: this.buses(m).map((b) => ({ id: b.id, nombre: b.name, puerto: b.port, baudios: b.baud, paridad: b.parity, datos: b.data_bits, parada: b.stop_bits, estado: l?.buses?.[b.id] || null })),
+        buses: this.buses(m).map((b) => ({
+          id: b.id, nombre: b.name, puerto: b.port, baudios: b.baud, paridad: b.parity, datos: b.data_bits, parada: b.stop_bits, estado: l?.buses?.[b.id] || null,
+          pasarela: b.gateway, pasarelaEstado: l?.pasarelas?.[b.id] || null,
+        })),
+        bacnetLocal: l?.bacnet || null,
       }),
+      agentBK: this.agentCanBK(m),
+      bacnet: this.bacnetDevices(m).map((d) => this.bacnetView(m, d, { client })),
+      knx: this.knxView(m, { client }),
       equipos: this.devices(m).map((d) => this.deviceView(m, d, { client })),
       consultas: this.queries(m).map((q) => this.queryView(m, q, { client })),
     };
   }
 }
 
-const profilesView = () => Object.entries(PROFILES).map(([id, p]) => ({ id, nombre: p.nombre, serie: p.serie, unidad: p.unidad, registros: p.registros }));
+const profilesView = () => Object.entries(PROFILES).map(([id, p]) => ({ id, nombre: p.nombre, serie: p.serie, unidad: p.unidad, transporte: p.transporte || 'rtu', registros: p.registros }));
+
+/** a ≥ b en versiones x.y.z */
+function verGte(a, b) {
+  const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== pb[i]) return (pa[i] || 0) > pb[i]; }
+  return true;
+}
 
 module.exports = { ProtocolosService, HttpErr, PROFILES, profilesView, FUNCS, BAUDS, FORMATS, normalizeBus, normalizeDevice, normalizeQuery, normalizeRegister, validHost: host, PORT_RE, FAIL_GRACE };

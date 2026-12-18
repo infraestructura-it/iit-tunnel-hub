@@ -132,6 +132,16 @@ type rtu struct {
 func (r *rtu) Close() error { return r.puerto.Close() }
 
 func (r *rtu) pedir(unidad byte, pdu []byte, timeout time.Duration) ([]byte, error) {
+	resp, err := r.transaccion(unidad, pdu, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return verificarRespuesta(pdu, resp)
+}
+
+// transaccion manda la PDU y devuelve la PDU de respuesta tal cual (también si es una excepción):
+// la usa la pasarela Modbus TCP → RTU, que la reenvía sin interpretarla.
+func (r *rtu) transaccion(unidad byte, pdu []byte, timeout time.Duration) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	trama := append([]byte{unidad}, pdu...)
@@ -187,7 +197,7 @@ func (r *rtu) pedir(unidad byte, pdu []byte, timeout time.Duration) ([]byte, err
 	if buf[0] != unidad {
 		return nil, fmt.Errorf("respondió otra unidad (%d)", buf[0])
 	}
-	return verificarRespuesta(pdu, buf[1:len(buf)-2])
+	return buf[1 : len(buf)-2], nil
 }
 
 func silencio(baud int) time.Duration {
