@@ -40,8 +40,9 @@ const { MqttBroker } = require('./mqtt');
 const CT = require('./control');
 const DD = require('./dc-diagram');
 const KPI = require('./kpi');
+const MT = require('./matter');
 
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -100,7 +101,7 @@ function isAdmin(req) {
 
 // ---------- estáticos del panel ----------
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.sh': 'text/plain; charset=utf-8' };
 
 function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
@@ -234,7 +235,7 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null, kpi = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null, kpi = null, matter = null } = extra;
   /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
   const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
     ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
@@ -326,6 +327,91 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     store.event(null, 'respaldo_eliminado', p.name, 0);
     return [200, { deleted: p.name }];
   }, 'admin');
+
+  // ---------- Matter / Thread (v2.9) ----------
+  const mustMatter = () => { if (!matter) throw new M.HttpError(503, 'el módulo Matter no está disponible'); };
+  const mt = async (fn) => {
+    try { return await fn(); } catch (e) { if (e instanceof MT.HttpErr) throw new M.HttpError(e.status, e.message); throw e; }
+  };
+  const matterSummary = (m, ctx) => {
+    const v = matter.view(m, { client: ctx.role === 'cliente' });
+    return { machineId: v.machineId, name: v.name, client: v.client, clientId: m.client_id, enabled: v.enabled, agent: v.agent,
+      connected: !!v.server?.connected, devices: v.devices.length, available: v.devices.filter((d) => d.available).length };
+  };
+
+  // Lista: el personal ve sus equipos (para activar el módulo); el cliente, solo los que lo tienen activo
+  route('GET', '/api/matter', async (_req, _p, ctx) => {
+    mustMatter();
+    const list = visibleMachines(ctx).map((m) => matterSummary(m, ctx));
+    return [200, ctx.role === 'cliente' ? list.filter((d) => d.enabled) : list];
+  }, 'any');
+
+  route('GET', '/api/matter/:id', async (_req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx, { write: false });
+    const v = matter.view(m, { client: ctx.role === 'cliente' });
+    if (ctx.role === 'cliente' && !v.enabled) throw new M.HttpError(404, 'máquina no encontrada');
+    return [200, { ...v, canConfigure: ctx.role !== 'cliente' && ctx.canWrite(m), hubUrl: E.baseUrl(_req, config) }];
+  }, 'any');
+
+  // Activar / desactivar el módulo en el equipo (los dispositivos siguen emparejados en la Raspberry)
+  route('PUT', '/api/matter/:id', async (req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    if (typeof body.enabled !== 'boolean') throw M.bad('enabled debe ser true o false');
+    const before = matter.enabled(m.id);
+    matter.setEnabled(m.id, body.enabled);
+    if (before !== body.enabled) store.event(m.id, body.enabled ? 'matter_activado' : 'matter_desactivado', '', 0);
+    return [200, matter.view(m)];
+  });
+
+  route('POST', '/api/matter/:id/commission', async (req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx);
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const node = await mt(() => matter.commission(m.id, body.code, body.networkOnly));
+    store.event(m.id, 'matter_emparejado', node ? `nodo ${node}` : '', 0);
+    return [200, { node, ...matter.view(m) }];
+  });
+
+  route('POST', '/api/matter/:id/wifi', async (req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    await mt(() => matter.wifi(m.id, body.ssid, body.password));
+    store.event(m.id, 'matter_wifi', `red ${String(body.ssid).slice(0, 32)}`, 0); // la clave no queda en ningún lado del hub
+    return [200, { ok: true }];
+  });
+
+  route('PATCH', '/api/matter/:id/devices/:node', async (req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const d = await mt(() => matter.rename(m.id, p.node, body.name));
+    return [200, matter.deviceView(m.id, d)];
+  });
+
+  route('DELETE', '/api/matter/:id/devices/:node', async (_req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx);
+    const d = await mt(() => matter.remove(m.id, p.node));
+    store.event(m.id, 'matter_quitado', `${d.name} (nodo ${d.node_id})`, 0);
+    return [200, { deleted: d.node_id }];
+  });
+
+  // Accionar: cualquier rol que vea la máquina (como las salidas GPIO); queda auditado con el usuario
+  route('POST', '/api/matter/:id/devices/:node/command', async (req, p, ctx) => {
+    mustMatter();
+    const m = mustMachine(p.id, ctx, { write: false });
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const v = await mt(() => matter.act(m.id, p.node, body.endpoint, body.action, body.value));
+    const what = body.action === 'nivel' ? `nivel ${Math.round(Number(body.value))} %` : { on: 'encendido', off: 'apagado', toggle: 'alternado' }[body.action];
+    store.event(m.id, 'matter_accion', `${v.name} → ${what}`, 0);
+    return [200, v];
+  }, 'any');
 
   // Tablero de operación (v2.8): KPIs de las máquinas que ve el usuario (cliente: sin actividad ni sesiones)
   route('GET', '/api/tablero', async (_req, _p, ctx) => {
@@ -2196,9 +2282,12 @@ function main() {
   // Control de GPIO (v2.4): la configuración va al agente al conectarse; sus lecturas alimentan Telemetría
   const control = new CT.ControlService({ store, config, remote, telemetry, notify: (a) => monitor.notify(a) });
   const dcDiagram = new DD.DcDiagram({ store, telemetry, control });
-  remote.onAgentHello = (id) => control.onHello(id);
+  // Matter / Thread (v2.9): se activa por equipo; el agente habla con el controlador Matter de la Raspberry
+  const matter = new MT.MatterService({ store, remote, telemetry, notify: (a) => monitor.notify(a) });
+  remote.onAgentHello = (id) => { control.onHello(id); matter.onHello(id); };
   remote.onAgentGpio = (id, m) => control.onAgentMessage(id, m);
-  remote.onAgentGone = (id) => control.onDisconnect(id);
+  remote.onAgentMatter = (id, m) => matter.onAgentMessage(id, m);
+  remote.onAgentGone = (id) => { control.onDisconnect(id); matter.onDisconnect(id); };
   // Una sola vez: los SSH/VNC ya publicados deben volver a registrarse para admitir al hub como visitante
   if (!store.getSetting('remoto_hub_visitante')) {
     for (const id of new Set(store.listServices().filter(browserKind).map((s) => s.machine_id))) plugin.requestReload(id);
@@ -2221,7 +2310,7 @@ function main() {
   const kpi = new KPI.KpiService({ store, frps, telemetry, timezone: config.timezone });
   monitor.kpi = kpi;
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram, kpi });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram, kpi, matter });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');

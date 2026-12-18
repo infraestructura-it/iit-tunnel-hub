@@ -64,9 +64,14 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/src/kpi.js` | Tablero (v2.8): `KpiService` (muestreo de disponibilidad por minuto en `kpi_uptime`, registro de alertas en `alert_log` desde `AlertMonitor.notify`, `board()` con los KPIs por visibilidad), días locales (`localDay`, `dayStart`, `lastDays`) |
 | `api/public/tablero.html`, `tablero.js`, `tablero.css` | Ventana Tablero: tarjetas KPI de la operación y modo TV (`?tv=1`) |
 | `api/public/kpi-ui.js`, `kpi.css` | Piezas comunes estilo KPI (medidor, número grande con variación, barras, líneas, `widgetOf`/`rangeOf`/`metricTile` de métricas); las usan Tablero, Telemetría y la franja del panel |
+| `api/src/matter.js` | Matter / Thread (v2.9): `MatterService` (tablas `matter_sites`/`matter_devices`, estado en vivo del agente, `interpret` de clusters → capacidades, `commandFor` con acciones permitidas, emparejar/quitar/Wi-Fi, alertas `matter_alert`/`matter_ok`, lecturas → Telemetría `iit/<id>/matter`) |
+| `api/public/matter.html`, `matter.js`, `matter.css` | Ventana Matter: sedes, estado del controlador/Thread/Bluetooth, tarjetas de dispositivos con interruptor y nivel, agregar con código, Wi-Fi, instalar en la Raspberry |
+| `api/public/clientes/iit-matter.sh` | Instalador en la Raspberry: Docker, controlador Matter (matterjs-server en 127.0.0.1:5580) y, con `--thread`, OpenThread Border Router con el dongle; forma la red y guarda el dataset |
+| `agente/matter.go` | Agente 1.6: puente con el controlador Matter local (WebSocket, `start_listening`, filtro de atributos `matterAttrs`, órdenes permitidas, dataset Thread) |
+| `test/mock-matter.js`, `test/matter-instalador.sh` | Controlador Matter simulado (misma API WebSocket) y prueba del instalador con docker simulado |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
-| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`, `kpi_uptime`, `alert_log`), migraciones y consultas |
+| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`, `kpi_uptime`, `alert_log`; `matter_*` los crea `matter.js`), migraciones y consultas |
 | `api/src/alerts.js` | Monitor de estado (cada `ALERT_CHECK_SECONDS`) y envío de alertas por Telegram y webhooks; configuración en la tabla `settings` |
 | `api/src/ai.js` | Agente Claude: herramientas, bucle tool_use, conversaciones, aprobaciones, diagnóstico de alertas, uso |
 | `api/src/ai-scope.js` | Alcance de IA por máquina: validación, vistas sin secretos, ejecución HTTP por frps y SSH con clave del hub |
@@ -105,7 +110,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (362 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (375 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -236,6 +241,18 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Forma automática (`IITKpi.widgetOf`): banderas `bajo_/alarma_/…` ⇒ número (SÍ/No); `%`, rango de medidor o algún umbral ⇒ medidor; `s`/uptime ⇒ número (duración); resto ⇒ gráfica.
 - Íconos del Tablero con símbolos básicos (✓ ✕ ! ⇄ ⏻ ◆ ◷), sin emojis: la TV/kiosco puede ser una Raspberry sin fuente de emojis.
 - La franja del panel (`loadKpiStrip` en `app.js`) consulta `/api/tablero` como mucho cada 30 s (el panel refresca cada 5 s).
+
+## Matter / Thread (v2.9): reglas (no romper)
+
+- **Se activa por equipo** (`matter_sites.enabled`, `PUT /api/matter/:id {enabled}`, staff + write). Apagado: el hub ignora `matter_estado`, el agente cierra la conexión con el controlador y las órdenes responden 409. Los dispositivos siguen emparejados en la Raspberry.
+- En la Raspberry: **matterjs-server** (Open Home Foundation, API compatible con python-matter-server) en Docker con `LISTEN_ADDRESS=127.0.0.1` (nunca expuesto a la red) y, con `--thread`, **OpenThread Border Router** (`openthread/border-router`, RCP por USB). El instalador `clientes/iit-matter.sh` forma la red Thread si no hay, guarda el dataset en `/etc/iit-matter/thread-dataset` (600) y el resumen en `thread.json`. El router del proveedor no se toca.
+- Agente ≥ 1.6 (capacidad `matter`): `matter_config {activo}` al saludar y al cambiar; con el módulo activo se conecta a `ws://127.0.0.1:5580/ws` (`IIT_MATTER_URL` en pruebas), pide `start_listening`, entrega el dataset Thread si el controlador no lo tiene (`set_thread_dataset`) y manda `matter_estado {conectado, error, servidor, thread, nodos[{id, disponible, puente, atributos}]}` al cambiar (≤ 1/s) y completo cada 30 s. `remote.js` acepta ≤ 4 por segundo y el hub ≤ 2.
+- **Solo viajan los atributos de los clusters que el hub entiende** (`ATTRS` en `matter.js` = `matterAttrs` en `agente/matter.go`, mantenerlos iguales); el hub vuelve a filtrar. Nada de certificados, fabrics ni ACL de los nodos.
+- **Órdenes permitidas, nunca comandos libres**: la API acepta `{endpoint, action: on|off|toggle|nivel, value}` sobre una capacidad que el dispositivo anunció; `commandFor` la traduce a `OnOff On/Off/Toggle` o `LevelControl MoveToLevelWithOnOff`. El agente además rechaza cualquier otro cluster/comando. Cerraduras, termostatos y sensores: solo lectura.
+- Permisos: accionar = cualquier rol que vea la máquina (como GPIO, evento `matter_accion` con el actor); activar, emparejar (`/commission`, código QR `MT:` o manual de 11/21 dígitos, hasta 150 s), Wi-Fi, renombrar y quitar = staff + `mustMachine` write. El cliente solo ve sedes con Matter activo y sin datos técnicos (serie, firmware, motivo de error).
+- Wi-Fi para Matter (`POST …/wifi`): se entrega al controlador de la Raspberry; **el hub no guarda la clave** (el evento solo lleva el SSID).
+- Lecturas → Telemetría `iit/<id>/matter`: `matter.n<nodo>.<campo>` (campo con `_<endpoint>` si se repite); etiquetas "Nombre · Campo" y unidad las pone `#labels` (al renombrar se recalculan). Como mucho una ingesta cada 5 s por sede. Máx. 100 dispositivos por sede.
+- Disponibilidad: un nodo sin responder > 120 s ⇒ `matter_alert` (evento `matter_sin_respuesta`); al volver ⇒ `matter_ok`. Cuenta en el Tablero (`KPI.ALERT_TYPES`).
 
 ## Control de GPIO (v2.4): reglas (no romper)
 
