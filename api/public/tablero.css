@@ -1,0 +1,149 @@
+/* Ventana Tablero (v2.8): indicadores de la operación estilo KPI. Modo TV con body.tv */
+.tb-page { min-height: 100vh; display: flex; flex-direction: column; }
+.tb-bar { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.tb-bar .brand, .tb-foot .brand { font-family: var(--display); font-weight: 800; font-size: 17px; }
+.tb-bar .brand span, .tb-foot .brand span { color: var(--cyan); }
+.tb-bar .spacer { flex: 1; }
+.tb-status { color: var(--dim); font-size: 12px; }
+.tb-login { padding: 80px 20px; text-align: center; color: var(--muted); }
+
+.tb-grid {
+  flex: 1;
+  display: grid; gap: 14px; padding: 16px 18px;
+  grid-template-columns: minmax(250px, 1fr) minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(240px, 1fr);
+  grid-template-areas:
+    "hoy alertas actividad fallas"
+    "hoy tendencia tendencia dc"
+    "hoy tendencia tendencia sesiones"
+    "fuera fuera clientes clientes"
+    "tm tm tm tm";
+  align-content: start;
+}
+body.cliente .tb-grid {
+  grid-template-areas:
+    "hoy alertas actividad fallas"
+    "hoy tendencia tendencia dc"
+    "hoy tendencia tendencia dc"
+    "clientes clientes clientes clientes"
+    "tm tm tm tm";
+}
+.tb-loading { grid-column: 1 / -1; color: var(--dim); text-align: center; padding: 60px; }
+.tb-hoy { grid-area: hoy; }
+.tb-alertas { grid-area: alertas; }
+.tb-fallas { grid-area: fallas; }
+.tb-tendencia { grid-area: tendencia; }
+.tb-dc { grid-area: dc; }
+.tb-sesiones { grid-area: sesiones; }
+.tb-fuera { grid-area: fuera; }
+.tb-actividad { grid-area: actividad; }
+.tb-clientes { grid-area: clientes; }
+.tb-tm { grid-area: tm; }
+
+.tb-sub-title { color: var(--muted); font-size: 12px; text-align: center; margin-top: -4px; }
+.tb-under { text-align: center; margin: -2px 0 10px; }
+.tb-hoy .kfill { border-top: 1px solid var(--line); padding-top: 14px; }
+.tb-mini { margin-top: auto; padding-top: 12px; text-align: left; border-top: 1px solid var(--line); }
+.tb-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tb-cap { text-align: center; color: var(--muted); font-size: 11px; margin-top: -4px; }
+
+/* actividad */
+.tb-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.tb-feed li { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.tb-feed li:last-child { border-bottom: 0; }
+.tb-feed-t { font-size: 13px; color: #dbe5f1; }
+.tb-feed-t b { font-weight: 600; color: var(--text); }
+.tb-feed-d { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tb-feed li > div { min-width: 0; }
+.tb-feed-w { font-size: 11px; color: var(--dim); }
+.tb-ic {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 13px var(--mono); color: var(--bg); background: var(--cyan);
+}
+.tb-ic.ok { background: var(--green); }
+.tb-ic.warn { background: var(--amber); }
+.tb-ic.crit { background: var(--red); }
+.tb-ic.info { background: #3b82f6; color: #fff; }
+.tb-ic.off { background: var(--line-2); color: var(--muted); }
+
+/* tendencia */
+.tb-chart { flex: 1; min-height: 220px; position: relative; }
+.tb-chart .kl { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tb-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.tb-strip div { text-align: center; }
+.tb-strip b { display: block; font: 400 13px var(--code); }
+.tb-strip b.ok { color: var(--green); } .tb-strip b.warn { color: var(--amber); } .tb-strip b.crit { color: var(--red); } .tb-strip b.off { color: var(--dim); }
+.tb-strip span { font-size: 10px; color: var(--dim); }
+
+/* datacenter */
+.tb-dc-row { display: flex; align-items: center; gap: 10px; }
+.tb-dc-g { flex: 1; min-width: 0; }
+.tb-dc-g .kg { max-width: 170px; }
+.tb-dc-n { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+/* listas (equipos fuera, peores sensores) */
+.tb-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 18px; }
+.tb-dc .tb-list { grid-template-columns: 1fr; margin-top: 10px; }
+.tb-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); min-width: 0; }
+.tb-list-t { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-list-t small { display: block; font-size: 11px; color: var(--dim); }
+.tb-list b { font: 400 12px var(--code); color: var(--muted); white-space: nowrap; }
+
+/* sesiones */
+.tb-spark { display: flex; align-items: flex-end; gap: 5px; height: 46px; margin-top: auto; padding-top: 12px; }
+.tb-spark i { flex: 1; background: color-mix(in srgb, var(--purple) 70%, transparent); border-radius: 3px 3px 0 0; }
+
+/* telemetría destacada */
+.tb-tm-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 10px; gap: 10px; }
+.tb-tm-head h3 { margin: 0; font-family: var(--display); font-size: 15px; }
+.tb-tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.tb-tm [data-tm] { cursor: pointer; }
+.tb-tm [data-tm]:hover { border-color: var(--line-2); }
+
+/* pie: marca y reloj (sobre todo para la TV) */
+.tb-foot { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--line); background: var(--panel); }
+.tb-foot-meta { flex: 1; color: var(--dim); font-size: 12px; }
+.tb-clock { font: 700 22px var(--display); color: var(--text); }
+
+/* modo TV: sin barra superior, todo a la vista */
+body.tv .tb-bar { display: none; }
+body.tv { cursor: none; }
+body.tv .tb-page, body.tv { height: 100vh; overflow: hidden; }
+body.tv .tb-grid {
+  gap: 12px; padding: 12px; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "hoy alertas actividad fallas fuera"
+    "hoy tendencia tendencia dc sesiones"
+    "tm tm tm tm tm";
+}
+body.tv.cliente .tb-grid { grid-template-areas: "hoy alertas actividad fallas clientes" "hoy tendencia tendencia dc clientes" "tm tm tm tm tm"; }
+body:not(.cliente).tv .tb-clientes { display: none; }
+body.tv .kcard { overflow: hidden; }
+body.tv .tb-chart { min-height: 0; }
+body.tv .tb-tm-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; }
+body.tv .tb-tm-head { margin: 0 2px 6px; }
+body.tv .tb-hoy .kfill { justify-content: space-evenly; }
+body.tv .tb-list { grid-template-columns: 1fr; }
+
+@media (max-width: 1200px) {
+  .tb-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "hoy fallas" "hoy alertas" "tendencia tendencia" "actividad dc" "actividad sesiones" "fuera clientes" "tm tm";
+  }
+  body.cliente .tb-grid { grid-template-areas: "hoy fallas" "hoy alertas" "tendencia tendencia" "actividad dc" "clientes clientes" "tm tm"; }
+}
+@media (max-width: 720px) {
+  .tb-grid, body.cliente .tb-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hoy" "fallas" "alertas" "tendencia" "actividad" "dc" "sesiones" "fuera" "clientes" "tm"; padding: 12px; }
+  .kb-val { font-size: 42px; }
+  .tb-tm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tb-tm-grid .kt { padding: 12px 10px 10px; }
+  .tb-foot .brand { display: none; }
+}
+body.tv .tb-feed { -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent); mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+body.tv .tb-tm .kt .kg { height: 16vh; width: auto; max-width: 100%; margin-top: 2px; }
+body.tv .tb-tm .kt { padding: 10px 14px 8px; }
+body.tv .tb-tm .kt-big { font-size: 5vh; margin: 2vh 0 6px; }
+body.tv .tb-hoy .kg { height: 22vh; width: auto; max-width: 100%; flex: none; }
+body.tv .tb-dc .kg { height: 16vh; width: auto; }
+@media (max-height: 820px) { body.tv .kb-val { font-size: 40px; } body.tv .kb-lbl { font-size: 13px; } }

@@ -114,6 +114,9 @@ function statusOf(m, v) {
   return 'ok';
 }
 
+/** Cómo se muestra una métrica: auto (lo decide el panel), medidor, número grande o gráfica. */
+const WIDGETS = ['auto', 'medidor', 'numero', 'grafica'];
+
 function metricView(m, live) {
   const value = live?.value ?? m.last_value;
   const ts = live?.ts ?? m.last_ts;
@@ -121,6 +124,8 @@ function metricView(m, live) {
     key: m.key, label: m.label || m.key, unit: m.unit, topic: m.topic, hidden: !!m.hidden, position: m.position,
     warnLow: m.warn_low, warnHigh: m.warn_high, critLow: m.crit_low, critHigh: m.crit_high,
     status: m.status, value, ts, firstTs: m.first_ts, stale: ts ? now() - ts > STALE_SECONDS : true,
+    // Tablero (v2.8): forma de mostrarla y si va al Tablero general
+    widget: WIDGETS.includes(m.widget) ? m.widget : 'auto', gaugeMin: m.gauge_min ?? null, gaugeMax: m.gauge_max ?? null, featured: !!m.featured,
   };
 }
 
@@ -310,4 +315,4 @@ class TelemetryService {
 const round = (v) => Math.round(v * 1000) / 1000;
 
 module.exports = {
-  KNOWN, TelemetryService, parseMessage, guessUnit, statusOf, metricView, numeric, RANGES, MAX_METRICS, KEY_RE, STALE_SECONDS };
+  KNOWN, WIDGETS, TelemetryService, parseMessage, guessUnit, statusOf, metricView, numeric, RANGES, MAX_METRICS, KEY_RE, STALE_SECONDS };

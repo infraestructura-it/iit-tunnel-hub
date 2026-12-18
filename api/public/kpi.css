@@ -1,0 +1,90 @@
+/* Piezas del Tablero estilo KPI (v2.8): tarjetas, medidores, números grandes, barras y líneas.
+   Comunes al Tablero, a Telemetría y a la franja de indicadores del panel. */
+
+.kcard {
+  background: linear-gradient(180deg, #121b29 0%, #0f1722 100%);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  min-width: 0;
+  display: flex; flex-direction: column;
+  position: relative;
+}
+.kcard > h3 {
+  margin: 0 0 12px; font-family: var(--display); font-weight: 700; font-size: 15px; color: var(--text);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.kcard > h3 small { font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--dim); }
+.kcard > h3 a { font-family: var(--mono); font-weight: 400; font-size: 11px; }
+.kcard .kfill { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 14px; }
+.kempty { color: var(--dim); font-size: 12px; text-align: center; padding: 18px 8px; }
+
+/* número grande */
+.kb-val { font-family: var(--display); font-weight: 700; font-size: 52px; line-height: 1; letter-spacing: -.02em; color: #f2f6fb; }
+.kb-val small { font-size: 22px; font-weight: 600; margin-left: 4px; color: #c9d4e3; letter-spacing: 0; }
+.kb-lbl { font-size: 15px; color: #c9d4e3; margin-top: 6px; }
+.kb-sub { margin-top: 4px; font-size: 13px; }
+.kb.small .kb-val { font-size: 38px; }
+.kb.small .kb-val small { font-size: 17px; }
+.kb.crit .kb-val { color: var(--red); }
+.kb.warn .kb-val { color: var(--amber); }
+.kb.ok .kb-val { color: var(--green); }
+
+/* variación */
+.kd { font-family: var(--code); font-size: 12px; white-space: nowrap; }
+.kd.good { color: var(--green); }
+.kd.bad { color: var(--red); }
+.kd.none { color: var(--dim); }
+
+/* medidor */
+.kg { width: 100%; max-width: 230px; height: auto; display: block; margin: 0 auto; }
+.kg-lim { fill: var(--muted); font: 11px var(--code); }
+.kg-val { fill: #f2f6fb; font: 700 30px var(--display); }
+.kg-unit { fill: #c9d4e3; font: 600 15px var(--display); }
+
+/* lista de barras */
+.kbars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.kbars-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: #c9d4e3; }
+.kbars-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbars-row b { font-family: var(--code); font-weight: 400; color: var(--text); }
+.kbars-track { height: 5px; margin-top: 5px; }
+.kbars-track i { display: block; height: 100%; border-radius: 3px; background: var(--cyan); }
+
+/* líneas */
+.kl { width: 100%; height: auto; display: block; }
+.kl-ax { fill: var(--dim); font: 11px var(--code); }
+.kl-leg { fill: #c9d4e3; font: 12px var(--mono); }
+
+/* píldoras de estado */
+.kpill { font-family: var(--code); font-size: 10px; border-radius: 999px; padding: 1px 7px; border: 1px solid var(--line-2); color: var(--muted); white-space: nowrap; }
+.kpill.crit { background: var(--red); color: var(--bg); border-color: var(--red); }
+.kpill.warn { background: var(--amber); color: var(--bg); border-color: var(--amber); }
+.kpill.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+.kpill.off { color: var(--dim); }
+
+/* tarjeta de una métrica (Telemetría y destacadas del Tablero) */
+.kt {
+  background: linear-gradient(180deg, #121b29 0%, #0f1722 100%);
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 12px;
+  display: flex; flex-direction: column; min-width: 0; text-align: left; color: var(--text); font: inherit;
+}
+button.kt { cursor: pointer; }
+button.kt:hover { border-color: var(--line-2); }
+.kt.crit { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 25%, transparent) inset; }
+.kt.warn { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.kt.off { opacity: .7; }
+.kt-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.kt-title { font-family: var(--display); font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kt-sub { color: var(--dim); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kt .kg { margin-top: 6px; max-width: 200px; }
+.kt-big { font-family: var(--display); font-weight: 700; font-size: 46px; line-height: 1; margin: 18px 0 6px; color: #f2f6fb; letter-spacing: -.02em; }
+.kt-big small { font-size: 18px; margin-left: 4px; color: #c9d4e3; letter-spacing: 0; }
+.kt-big.crit { color: var(--red); }
+.kt-big.warn { color: var(--amber); }
+.kt-big.off { color: var(--dim); }
+.kt-delta { min-height: 18px; }
+.kt-numero .kt-big { margin: auto 0 6px; }
+.kt-marks { display: flex; gap: 4px; align-items: center; flex: none; }
+.kt-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; color: var(--dim); font-size: 11px; }
+.kt-foot span { white-space: nowrap; flex: none; }
+.kt-foot code { font-family: var(--code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

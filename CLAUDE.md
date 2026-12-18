@@ -61,9 +61,12 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/control.html`, `control.js`, `control.css` | Ventana Control: salidas (interruptor/pulsador), entradas, contadores, sensores, cabezal de 40 pines, escaneo, instalar con código |
 | `agente/local.go`, `agente/local/` (index.html, local.js, local.css, con `go:embed`) | Panel local del agente (v1.4): servidor HTTP gobernado por el hub, PIN PBKDF2, sesiones, cola de acciones sin conexión |
 | `agente/gpio.go`, `gpio_linux.go`, `gpio_otros.go`, `gpio_sim.go`, `sensores.go` | Control de GPIO del agente (v1.3): ioctl v2 de `/dev/gpiochip*`, I2C, 1-Wire, contadores, caché local `gpio-estado.json`, simulador `IIT_AGENTE_GPIO_TEST` |
+| `api/src/kpi.js` | Tablero (v2.8): `KpiService` (muestreo de disponibilidad por minuto en `kpi_uptime`, registro de alertas en `alert_log` desde `AlertMonitor.notify`, `board()` con los KPIs por visibilidad), días locales (`localDay`, `dayStart`, `lastDays`) |
+| `api/public/tablero.html`, `tablero.js`, `tablero.css` | Ventana Tablero: tarjetas KPI de la operación y modo TV (`?tv=1`) |
+| `api/public/kpi-ui.js`, `kpi.css` | Piezas comunes estilo KPI (medidor, número grande con variación, barras, líneas, `widgetOf`/`rangeOf`/`metricTile` de métricas); las usan Tablero, Telemetría y la franja del panel |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
-| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`), migraciones y consultas |
+| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`, `kpi_uptime`, `alert_log`), migraciones y consultas |
 | `api/src/alerts.js` | Monitor de estado (cada `ALERT_CHECK_SECONDS`) y envío de alertas por Telegram y webhooks; configuración en la tabla `settings` |
 | `api/src/ai.js` | Agente Claude: herramientas, bucle tool_use, conversaciones, aprobaciones, diagnóstico de alertas, uso |
 | `api/src/ai-scope.js` | Alcance de IA por máquina: validación, vistas sin secretos, ejecución HTTP por frps y SSH con clave del hub |
@@ -102,7 +105,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (355 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (362 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -222,6 +225,17 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - **Telemetría por el agente (v2.2)**: `iit-agente` ≥ 1.2 anuncia la capacidad `telemetria` en `hola` (siempre, Windows y Linux). El hub le manda `{type:config, intervalo}` al saludar y en cada `telemetry.onChange` (rotar/activar/desactivar): `TELEMETRY_AGENT_SECONDS` (30, mínimo 10) si la telemetría está activa, 0 si no. El agente responde `{type:telemetria, datos:{cpu, memoria, disco, uptime}}` (`agente/telemetria*.go`: Windows `GetSystemTimes`/`GlobalMemoryStatusEx`/`GetDiskFreeSpaceExW(%SystemDrive%)`/`GetTickCount64`; Linux `/proc` + `statfs /`). `remote.js` solo acepta lecturas de agentes con la capacidad y como mucho una cada 5 s; `server.js` las ingiere como `iit/<id>/agente` (palabra en `GROUP_WORDS`: sin prefijo) solo si el equipo tiene telemetría activa. No usa MQTT ni clave. `deviceView` agrega `os` y `agent {online, version, telemetry}`; `online` cuenta el agente. Ventana: pestañas Linux/Windows en "Instalar en el equipo" (por `os`); si el agente ya tiene la capacidad, "Activar" solo llama `POST …/credentials` sin reinstalar.
 
 - **Voltaje de la Raspberry (v2.7)**: el cliente Python y el agente ≥ 1.5 (Linux) leen `vcgencmd` si existe (`/usr/bin`, `/opt/vc/bin` o PATH; tiempo máx. 3 s): `voltaje_nucleo` (`measure_volts core`, todas), `bajo_voltaje` / `bajo_voltaje_hist` (bits 0 y 16 de `get_throttled`: alarma del firmware por entrada < ~4,63 V, ahora y desde el arranque) y `voltaje_entrada` (`pmic_read_adc EXT5V_V`, **solo Pi 5**; se descarta fuera de 3–6 V). El agente además manda `temperatura` (la mayor zona térmica). En el hub `KNOWN` (telemetry.js) les pone nombre, unidad y umbrales al crearse (`bajo_voltaje` crítico ≥ 0,5; `bajo_voltaje_hist` aviso ≥ 0,5; `voltaje_entrada` aviso ≤ 4,9 y crítico ≤ 4,75); `guessUnit` no toma banderas `bajo_/alarma_/…` por voltios y prioriza "volt" sobre "batería". La ventana muestra las banderas como "SÍ/No" y un aviso ⚡ de alimentación en la cabecera del equipo.
+
+## Tablero (v2.8): reglas (no romper)
+
+- `GET /api/tablero` es `any` y respeta la visibilidad: técnico solo sus clientes; alertas sin máquina (servidor caído, respaldo) y eventos sin máquina solo para quien ve todo (`ids === null`). El **cliente** no recibe `actividad` ni `sesiones` y no ve métricas ocultas.
+- Disponibilidad: `KpiService.sample()` cada `KPI_SAMPLE_SECONDS` (60; mín. 5) suma en `kpi_uptime (day, machine_id, online, total)` las máquinas **habilitadas con `last_login_at`** (las nunca vistas no bajan el porcentaje). Si frps no responde no se muestrea. Días en `TZ_ALERTS`. Poda a 90 días (también `alert_log`).
+- Alertas: `AlertMonitor.notify` llama `kpi.record(alert)` **antes** de enviar (cuenta aunque no haya canal). Solo tipos de problema (`KPI.ALERT_TYPES`); las recuperaciones (`*_ok`, `machine_online`, `server_up`) no cuentan.
+- Fallas: MTTR = promedio de `resolved_at - created_at` de las resueltas en los últimos 7 días contra los 7 anteriores. Actividad = eventos de `KPI.FEED_KINDS`.
+- Métricas: columnas `tm_metrics.widget` (`auto|medidor|numero|grafica`, validado con `TM.WIDGETS`), `gauge_min`/`gauge_max` (mín < máx) y `featured` (destacada en el Tablero; máx. 12). Editarlas es staff + `mustMachine` write (mismo PATCH de la métrica).
+- Forma automática (`IITKpi.widgetOf`): banderas `bajo_/alarma_/…` ⇒ número (SÍ/No); `%`, rango de medidor o algún umbral ⇒ medidor; `s`/uptime ⇒ número (duración); resto ⇒ gráfica.
+- Íconos del Tablero con símbolos básicos (✓ ✕ ! ⇄ ⏻ ◆ ◷), sin emojis: la TV/kiosco puede ser una Raspberry sin fuente de emojis.
+- La franja del panel (`loadKpiStrip` en `app.js`) consulta `/api/tablero` como mucho cada 30 s (el panel refresca cada 5 s).
 
 ## Control de GPIO (v2.4): reglas (no romper)
 
