@@ -18,6 +18,7 @@ replace golang.org/x/time => github.com/golang/time v0.12.0
 require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/webrtc/v4 v4.1.6
+	golang.org/x/sys v0.34.0
 )
 
 require (
@@ -40,5 +41,4 @@ require (
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.40.0 // indirect
 	golang.org/x/net v0.41.0 // indirect
-	golang.org/x/sys v0.34.0 // indirect
 )

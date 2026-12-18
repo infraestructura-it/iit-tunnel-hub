@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terminal · IIT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: #05070b; }
+    .tt-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .tt-bar .brand { font-family: var(--display); font-weight: 800; font-size: 15px; }
+    .tt-bar .brand span { color: var(--cyan); }
+    .tt-bar .brand #tt-title { color: var(--text); }
+    .tt-bar .spacer { flex: 1; }
+    .tt-bar label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); text-transform: none; letter-spacing: normal; margin: 0; }
+    .tt-bar input[type=checkbox] { width: auto; margin: 0; accent-color: var(--cyan); }
+    .tt-bar select { width: auto; padding: 4px 8px; font-size: 12px; }
+    .tt-status { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+    .tt-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+    .tt-status.on i { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .tt-status.err { color: var(--red); } .tt-status.err i { background: var(--red); }
+    #tt-screen { flex: 1; min-height: 0; padding: 6px; }
+  </style>
+</head>
+<body>
+  <header class="tt-bar">
+    <div class="brand">IIT <span>//</span> <span id="tt-title">Terminal</span></div>
+    <span class="tt-status" id="tt-status"><i></i><span>Conectando…</span></span>
+    <div class="spacer"></div>
+    <label title="Muestra lo que escribe (para equipos que no devuelven el eco)"><input type="checkbox" id="tt-echo"> Eco local</label>
+    <label>Enter envía <select id="tt-eol"><option value="crlf">CR+LF</option><option value="cr">CR</option><option value="lf">LF</option></select></label>
+    <label title="Muestra los bytes recibidos en hexadecimal (útil con tramas Modbus)"><input type="checkbox" id="tt-hex"> Hex</label>
+    <button class="btn small" id="tt-clear">Limpiar</button>
+    <button class="btn small" id="tt-close">Cerrar</button>
+  </header>
+  <div id="tt-screen"></div>
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/addon-fit.js"></script>
+  <script src="terminal.js"></script>
+</body>
+</html>

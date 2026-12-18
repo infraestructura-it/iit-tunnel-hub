@@ -55,6 +55,7 @@ class RemoteService {
     this.onAgentGpio = null;       // (machineId, msg) estado periódico y eventos de entradas
     this.onAgentGone = null;       // (machineId) al desconectarse
     this.onAgentMatter = null;     // (machineId, msg) Matter (v2.9): estado del controlador y sus dispositivos
+    this.onAgentProto = null;      // (machineId, msg) Protocolos (v2.10): lecturas, estado y salida de terminales
     this.onTelemetry = null;
   }
 
@@ -83,6 +84,15 @@ class RemoteService {
         if (t - (a.gpioWin || 0) >= 1000) { a.gpioWin = t; a.gpioN = 0; }
         if (++a.gpioN > 20 || !a.caps.includes('gpio')) return;
         try { this.onAgentGpio?.(machineId, m); } catch (e) { this.log.error?.(`agente (gpio): ${e.message}`); }
+        return;
+      }
+      if (m && !m.id && (m.type === 'proto_lecturas' || m.type === 'proto_estado' || m.type === 'proto_term_rx' || m.type === 'proto_term_fin')) {
+        // Protocolos (v2.10): lecturas y estado ≤ 30/s; la salida de las terminales ≤ 300/s por agente
+        const t = Date.now();
+        if (t - (a.ptWin || 0) >= 1000) { a.ptWin = t; a.ptN = 0; a.ptRx = 0; }
+        if (m.type === 'proto_term_rx' ? ++a.ptRx > 300 : ++a.ptN > 30) return;
+        if (!a.caps.includes('protocolos')) return;
+        try { this.onAgentProto?.(machineId, m); } catch (e) { this.log.error?.(`agente (protocolos): ${e.message}`); }
         return;
       }
       if (m && m.type === 'matter_estado' && !m.id) {

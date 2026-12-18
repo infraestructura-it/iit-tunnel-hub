@@ -1,4 +1,4 @@
-// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3), panel local (v1.4) y Matter/Thread (v1.6).
+// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3), panel local (v1.4), Matter/Thread (v1.6) y Protocolos: RS485/Modbus y Telnet (v1.7).
 //
 // Corre en el equipo del cliente junto a frpc. Mantiene un WebSocket con el hub (autenticado con el
 // token de la máquina) y, cuando un técnico abre "Pantalla" en el panel, recibe la oferta WebRTC del
@@ -34,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.6.0"
+const version = "1.7.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
@@ -68,6 +68,8 @@ type msg struct {
 	Ms    int             `json:"ms,omitempty"`
 	// Matter (v1.6): configuración, órdenes, respuestas y estado del controlador local
 	Matter json.RawMessage `json:"matter,omitempty"`
+	// Protocolos (v1.7): RS485/Modbus, Telnet y terminales
+	Proto json.RawMessage `json:"proto,omitempty"`
 }
 
 const chunk = 16 * 1024 // tamaño máximo por mensaje del canal de datos (compatible con todos los navegadores)
@@ -200,6 +202,8 @@ func run(cfg config) error {
 	}
 	matterGlobal.conectar(send)
 	defer matterGlobal.conectar(nil)
+	protoGlobal.conectar(send)
+	defer func() { protoGlobal.conectar(nil); protoGlobal.cerrarTerminales() }()
 	// Telemetría: arranca apagada; el hub la activa con "config" si el equipo la tiene activa en el panel
 	tmCfg := make(chan int, 4)
 	go bucleTelemetria(tmCfg, done, send)
@@ -241,6 +245,8 @@ func run(cfg config) error {
 			}
 		case "matter_config", "matter_comisionar", "matter_comando", "matter_quitar", "matter_wifi":
 			matterGlobal.manejarMensaje(m)
+		case "proto_config", "proto_escribir", "proto_leer", "proto_term_abrir", "proto_term_tx", "proto_term_cerrar":
+			protoGlobal.manejarMensaje(m)
 		case "config":
 			select {
 			case tmCfg <- m.Intervalo:

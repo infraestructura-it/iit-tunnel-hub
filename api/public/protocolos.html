@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Protocolos · IIT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kpi.css">
+  <link rel="stylesheet" href="telemetria.css">
+  <link rel="stylesheet" href="protocolos.css">
+</head>
+<body class="tm-page">
+  <header class="tm-bar">
+    <button class="btn icon tm-menu" id="tm-menu" title="Equipos" aria-label="Mostrar equipos">☰</button>
+    <a class="btn small volver-panel" href="/" title="Volver al panel principal">← Panel</a>
+    <div class="brand">IIT <span>//</span> Protocolos</div>
+    <div class="tm-ranges" id="pr-tabs" role="tablist" aria-label="Protocolo">
+      <button class="btn small active" data-tab="modbus" role="tab">RS485 · Modbus</button>
+      <button class="btn small" data-tab="telnet" role="tab">Telnet</button>
+    </div>
+    <div class="spacer"></div>
+    <span class="tm-status" id="pr-status"></span>
+    <button class="btn small" id="pr-refresh" title="Refrescar">↻</button>
+  </header>
+
+  <div class="tm-layout">
+    <aside class="tm-side" id="tm-side">
+      <input id="pr-search" type="search" placeholder="Buscar sede o equipo…">
+      <label class="tm-only"><input type="checkbox" id="pr-only"> Solo con equipos configurados</label>
+      <div id="pr-sites"></div>
+    </aside>
+    <main class="tm-main" id="pr-main"><div class="tm-empty">Elija la Raspberry de una sede.</div></main>
+  </div>
+
+  <!-- Bus RS485 -->
+  <div id="pr-bus-modal" class="overlay hidden">
+    <div class="modal pr-modal">
+      <div class="tm-modal-head"><div><h2 id="pr-bus-title">Bus RS485</h2><div class="sub">Adaptador USB-RS485 (o RS232) conectado a la Raspberry. Todos los equipos del bus comparten velocidad y formato.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-bus-form" autocomplete="off">
+        <div class="row">
+          <div class="field"><label>Nombre</label><input name="nombre" maxlength="40" required placeholder="RS485 tablero"></div>
+          <div class="field"><label>Identificador</label><input name="id" maxlength="24" pattern="[a-z0-9][a-z0-9-]*" required placeholder="rs485"></div>
+        </div>
+        <div class="field"><label>Puerto</label><input name="puerto" list="pr-ports" required placeholder="/dev/ttyUSB0"><datalist id="pr-ports"></datalist><div class="hint" id="pr-ports-hint"></div></div>
+        <div class="row">
+          <div class="field"><label>Baudios</label><select name="baudios"></select></div>
+          <div class="field"><label>Paridad</label><select name="paridad"><option value="N">Ninguna (N)</option><option value="E">Par (E)</option><option value="O">Impar (O)</option></select></div>
+          <div class="field"><label>Datos</label><select name="datos"><option>8</option><option>7</option></select></div>
+          <div class="field"><label>Parada</label><select name="parada"><option>1</option><option>2</option></select></div>
+        </div>
+        <div class="actions"><button type="button" class="btn danger" id="pr-bus-del">Quitar bus</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Equipo Modbus -->
+  <div id="pr-dev-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2 id="pr-dev-title">Equipo Modbus</h2><div class="sub">Medidor, UPS, sensor, PLC o variador. Los registros salen del manual del fabricante (o de un perfil).</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-dev-form" autocomplete="off">
+        <div class="row">
+          <div class="field" style="flex:2"><label>Nombre</label><input name="nombre" maxlength="40" required placeholder="Medidor tablero principal"></div>
+          <div class="field" style="flex:2"><label>Perfil</label><select name="perfil" id="pr-profile"></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Conexión</label><select name="transporte" id="pr-transport"><option value="rtu">RS485 (Modbus RTU)</option><option value="tcp">Red (Modbus TCP)</option></select></div>
+          <div class="field pr-rtu"><label>Bus</label><select name="bus" id="pr-dev-bus"></select></div>
+          <div class="field pr-tcp hidden"><label>IP o nombre</label><input name="host" maxlength="253" placeholder="192.168.1.50"></div>
+          <div class="field pr-tcp hidden"><label>Puerto TCP</label><input name="puertoTcp" inputmode="numeric" placeholder="502"></div>
+          <div class="field"><label>Unidad (esclavo)</label><input name="unidad" inputmode="numeric" value="1"></div>
+          <div class="field"><label>Cada (s)</label><input name="intervalo" inputmode="numeric" value="10"></div>
+          <div class="field"><label>Espera (ms)</label><input name="timeout" inputmode="numeric" value="1000"></div>
+        </div>
+        <label class="tm-check"><input type="checkbox" name="activo" checked> Leer este equipo (desmarque para pausarlo)</label>
+        <h4>Registros <small class="hint">dirección desde 0 (si el manual usa 40001/30001, reste 40001/30001)</small></h4>
+        <div class="pr-regs-wrap"><table class="pr-regs"><thead><tr><th>Clave</th><th>Nombre</th><th>Función</th><th>Dir.</th><th>Formato</th><th>Orden</th><th>Escala</th><th>Offset</th><th>Unidad</th><th title="Se puede escribir desde el panel">✎</th><th></th></tr></thead><tbody id="pr-regs"></tbody></table></div>
+        <button type="button" class="btn small" id="pr-reg-add">＋ Registro</button>
+        <div class="actions"><button type="button" class="btn danger" id="pr-dev-del">Quitar equipo</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Explorador Modbus -->
+  <div id="pr-exp-modal" class="overlay hidden">
+    <div class="modal pr-modal">
+      <div class="tm-modal-head"><div><h2>Explorador Modbus</h2><div class="sub">Lectura puntual de registros para descubrir un equipo (no escribe nada).</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-exp-form" autocomplete="off">
+        <div class="row">
+          <div class="field" style="flex:2"><label>Origen</label><select name="origen" id="pr-exp-src"></select></div>
+          <div class="field pr-exp-tcp hidden"><label>IP</label><input name="host" placeholder="192.168.1.50"></div>
+          <div class="field pr-exp-tcp hidden"><label>Puerto</label><input name="puertoTcp" value="502"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Unidad</label><input name="unidad" value="1" inputmode="numeric"></div>
+          <div class="field" style="flex:2"><label>Función</label><select name="funcion"><option value="3">3 · Holding</option><option value="4">4 · Entrada</option><option value="1">1 · Bobinas</option><option value="2">2 · Entradas discretas</option></select></div>
+          <div class="field"><label>Dirección</label><input name="dir" value="0" inputmode="numeric"></div>
+          <div class="field"><label>Cantidad</label><input name="cant" value="10" inputmode="numeric"></div>
+        </div>
+        <div class="actions"><span class="spacer"></span><button class="btn primary">Leer</button></div>
+      </form>
+      <div id="pr-exp-out"></div>
+    </div>
+  </div>
+
+  <!-- Escribir -->
+  <div id="pr-write-modal" class="overlay hidden">
+    <div class="modal pr-modal narrow">
+      <div class="tm-modal-head"><div><h2 id="pr-w-title">Escribir</h2><div class="sub" id="pr-w-sub"></div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-write-form" autocomplete="off">
+        <div class="field" id="pr-w-num"><label>Valor</label><input name="valor" inputmode="decimal" required></div>
+        <div class="pr-w-coil hidden" id="pr-w-coil"><button type="button" class="btn" data-v="0">Apagar (0)</button><button type="button" class="btn primary" data-v="1">Encender (1)</button></div>
+        <div class="hint">Queda registrado en la actividad con su usuario.</div>
+        <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" id="pr-w-send">Escribir</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Consulta Telnet -->
+  <div id="pr-q-modal" class="overlay hidden">
+    <div class="modal pr-modal wide">
+      <div class="tm-modal-head"><div><h2 id="pr-q-title">Consulta Telnet automática</h2><div class="sub">La Raspberry entra al equipo por Telnet, manda los comandos y toma los números de la respuesta.</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-q-form" autocomplete="off">
+        <div class="row">
+          <div class="field" style="flex:2"><label>Nombre</label><input name="nombre" maxlength="40" required placeholder="UPS sala de servidores"></div>
+          <div class="field" style="flex:2"><label>IP o nombre (red de la sede)</label><input name="host" required maxlength="253" placeholder="192.168.1.50"></div>
+          <div class="field"><label>Puerto</label><input name="puerto" value="23" inputmode="numeric"></div>
+          <div class="field"><label>Cada (s)</label><input name="intervalo" value="300" inputmode="numeric"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Usuario</label><input name="usuario" maxlength="64" autocomplete="off"></div>
+          <div class="field"><label>Clave</label><input name="clave" type="password" maxlength="64" autocomplete="new-password" id="pr-q-pass"></div>
+        </div>
+        <div class="field"><label>Comandos (uno por línea)</label><textarea name="comandos" rows="3" required placeholder="detstatus -all"></textarea></div>
+        <h4>Valores a tomar <small class="hint">expresión regular con un grupo ( ) donde está el número, p. ej. <code>Battery Capacity:\s*([\d.]+)</code></small></h4>
+        <div class="pr-regs-wrap"><table class="pr-regs"><thead><tr><th>Clave</th><th>Nombre</th><th>Expresión</th><th>Escala</th><th>Unidad</th><th></th></tr></thead><tbody id="pr-pats"></tbody></table></div>
+        <button type="button" class="btn small" id="pr-pat-add">＋ Valor</button>
+        <label class="tm-check"><input type="checkbox" name="activo" checked> Consultar este equipo</label>
+        <div class="actions"><button type="button" class="btn danger" id="pr-q-del">Quitar consulta</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Abrir terminal Telnet -->
+  <div id="pr-tn-modal" class="overlay hidden">
+    <div class="modal pr-modal narrow">
+      <div class="tm-modal-head"><div><h2>Terminal Telnet</h2><div class="sub">Se abre desde la Raspberry hacia un equipo de la red de la sede (switch, tarjeta de UPS, PLC…).</div></div><button class="btn icon" data-close>✕</button></div>
+      <form id="pr-tn-form" autocomplete="off">
+        <div class="row"><div class="field" style="flex:3"><label>IP o nombre</label><input name="host" required maxlength="253" placeholder="192.168.1.50"></div><div class="field"><label>Puerto</label><input name="puerto" value="23" inputmode="numeric"></div></div>
+        <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Abrir</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="tm-toast" class="toast hidden"></div>
+  <script src="kpi-ui.js"></script>
+  <script src="protocolos.js"></script>
+</body>
+</html>
