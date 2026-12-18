@@ -41,8 +41,9 @@ const CT = require('./control');
 const DD = require('./dc-diagram');
 const KPI = require('./kpi');
 const MT = require('./matter');
+const PR = require('./protocolos');
 
-const VERSION = '2.9.0';
+const VERSION = '2.10.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -235,7 +236,7 @@ function accessFor(store, u, via) {
 // ---------- rutas de la API ----------
 
 function createApi(store, frps, monitor, ai, plugin, extra = {}) {
-  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null, kpi = null, matter = null } = extra;
+  const { backups, bot = {}, pluginListening = () => true, snmp = null, hub = null, remote = null, citas = null, telemetry = null, broker = null, control = null, dcDiagram = null, kpi = null, matter = null, protocolos = null } = extra;
   /** Visitante del broker MQTT del hub para el archivo de accesos de la máquina (si tiene telemetría activa). */
   const mqttFor = (m) => (config.mqtt.enabled && telemetry && store.getTmDevice(m.id)?.enabled
     ? { secretKey: telemetry.tunnelSecret(), bindPort: config.mqtt.tunnelPort } : null);
@@ -327,6 +328,131 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     store.event(null, 'respaldo_eliminado', p.name, 0);
     return [200, { deleted: p.name }];
   }, 'admin');
+
+  // ---------- Protocolos (v2.10): RS485/Modbus, Modbus TCP y Telnet ----------
+  const mustProto = () => { if (!protocolos) throw new M.HttpError(503, 'el módulo Protocolos no está disponible'); };
+  const pr = async (fn) => {
+    try { return await fn(); } catch (e) { if (e instanceof PR.HttpErr) throw new M.HttpError(e.status, e.message); throw e; }
+  };
+  const protoPush = (m) => protocolos.push(m.id);
+
+  route('GET', '/api/protocolos', async (_req, _p, ctx) => {
+    mustProto();
+    const counts = protocolos.counts();
+    const list = visibleMachines(ctx).map((m) => {
+      const ag = remote?.agentInfo(m.id) || null;
+      const c = counts.get(m.id) || { buses: 0, devices: 0, queries: 0 };
+      return { machineId: m.id, name: m.name, client: m.client, os: ag?.os || '', agent: ag ? { online: true, version: ag.version, protocolos: ag.caps.includes('protocolos') } : { online: false }, ...c };
+    });
+    return [200, ctx.role === 'cliente' ? list.filter((d) => d.devices || d.queries) : list];
+  }, 'any');
+
+  route('GET', '/api/protocolos/:id', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx, { write: false });
+    const client = ctx.role === 'cliente';
+    const v = protocolos.view(m, { client });
+    if (client && !v.equipos.length && !v.consultas.length) throw new M.HttpError(404, 'máquina no encontrada');
+    return [200, { ...v, canConfigure: !client && ctx.canWrite(m), ...(client ? {} : { perfiles: PR.profilesView(), funciones: PR.FUNCS, baudios: PR.BAUDS }) }];
+  }, 'any');
+
+  route('PUT', '/api/protocolos/:id/buses/:bid', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const b = await pr(async () => protocolos.saveBus(m.id, PR.normalizeBus(p.bid, await readJson(req))));
+    protoPush(m);
+    store.event(m.id, 'protocolo_bus', `${b.name}: ${b.port} ${b.baud} ${b.data_bits}${b.parity}${b.stop_bits}`, 0);
+    return [200, protocolos.view(m)];
+  });
+
+  route('DELETE', '/api/protocolos/:id/buses/:bid', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const b = await pr(() => protocolos.deleteBus(m.id, p.bid));
+    protoPush(m);
+    store.event(m.id, 'protocolo_bus_quitado', b.name, 0);
+    return [200, { deleted: b.id }];
+  });
+
+  const saveDev = async (req, p, ctx, id) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const d = await pr(() => protocolos.saveDevice(m.id, id, PR.normalizeDevice(body, protocolos.buses(m.id).map((b) => b.id))));
+    protoPush(m);
+    store.event(m.id, id ? 'protocolo_equipo_editado' : 'protocolo_equipo', `${d.name} · Modbus ${d.transport === 'rtu' ? `RTU ${d.bus_id}` : `TCP ${d.host}:${d.tcp_port}`} · unidad ${d.unit} · ${d.registers.length} registros`, 0);
+    return [id ? 200 : 201, protocolos.deviceView(m.id, d)];
+  };
+  route('POST', '/api/protocolos/:id/equipos', (req, p, ctx) => saveDev(req, p, ctx, null));
+  route('PUT', '/api/protocolos/:id/equipos/:eid', (req, p, ctx) => saveDev(req, p, ctx, p.eid));
+
+  route('DELETE', '/api/protocolos/:id/equipos/:eid', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const d = await pr(() => protocolos.deleteDevice(m.id, p.eid));
+    protoPush(m);
+    store.event(m.id, 'protocolo_equipo_quitado', d.name, 0);
+    return [200, { deleted: d.id }];
+  });
+
+  // Escribir en un equipo (consignas, relés): solo personal con escritura sobre la máquina, auditado
+  route('POST', '/api/protocolos/:id/equipos/:eid/escribir', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const r = await pr(() => protocolos.write(m.id, p.eid, String(body.clave || ''), body.valor));
+    store.event(m.id, 'protocolo_escritura', `${r.device.name} · ${r.register.nombre} → ${r.value}${r.register.unidad ? ' ' + r.register.unidad : ''}`, 0);
+    return [200, protocolos.deviceView(m.id, protocolos.device(m.id, p.eid))];
+  });
+
+  route('POST', '/api/protocolos/:id/leer', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    return [200, await pr(async () => protocolos.read(m.id, await readJson(req)))];
+  });
+
+  const saveQ = async (req, p, ctx, id) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const q = await pr(() => protocolos.saveQuery(m.id, id, PR.normalizeQuery(body, id ? protocolos.query(m.id, id) : null)));
+    protoPush(m);
+    store.event(m.id, id ? 'protocolo_consulta_editada' : 'protocolo_consulta', `${q.name} · Telnet ${q.host}:${q.port} · ${q.patterns.length} valores`, 0);
+    return [id ? 200 : 201, protocolos.queryView(m.id, q)];
+  };
+  route('POST', '/api/protocolos/:id/consultas', (req, p, ctx) => saveQ(req, p, ctx, null));
+  route('PUT', '/api/protocolos/:id/consultas/:qid', (req, p, ctx) => saveQ(req, p, ctx, p.qid));
+
+  route('DELETE', '/api/protocolos/:id/consultas/:qid', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const q = await pr(() => protocolos.deleteQuery(m.id, p.qid));
+    protoPush(m);
+    store.event(m.id, 'protocolo_consulta_quitada', q.name, 0);
+    return [200, { deleted: q.id }];
+  });
+
+  // Terminal Telnet o serie en el navegador: ticket de un uso (60 s); el WebSocket la abre en el agente
+  route('POST', '/api/protocolos/:id/terminal', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    if (!remote?.agentOnline(m.id)) throw new M.HttpError(409, 'el agente del equipo no está conectado');
+    if (!protocolos.agentCan(m.id)) throw new M.HttpError(409, 'el agente del equipo no soporta Protocolos: actualícelo (iit-agente ≥ 1.7)');
+    const body = await readJson(req);
+    let open;
+    if (body.tipo === 'serie') {
+      const b = protocolos.bus(m.id, body.bus);
+      if (!b) throw M.bad('elija un bus del equipo');
+      open = { tipo: 'serie', bus: b.id, ruta: b.port };
+    } else if (body.tipo === 'telnet') {
+      open = await pr(async () => ({ tipo: 'telnet', host: PR.validHost(body.host), puerto: Number(body.puerto ?? 23) }));
+      if (!Number.isInteger(open.puerto) || open.puerto < 1 || open.puerto > 65535) throw M.bad('puerto inválido');
+    } else throw M.bad('tipo: telnet o serie');
+    const ticket = protocolos.ticket(m.id, ctx.actor, open);
+    return [201, { ticket, ws: '/api/protocolos/ws', machine: { id: m.id, name: m.name }, tipo: open.tipo, label: open.tipo === 'telnet' ? `${open.host}:${open.puerto}` : `${open.bus} (${open.ruta})` }];
+  });
 
   // ---------- Matter / Thread (v2.9) ----------
   const mustMatter = () => { if (!matter) throw new M.HttpError(503, 'el módulo Matter no está disponible'); };
@@ -2284,10 +2410,13 @@ function main() {
   const dcDiagram = new DD.DcDiagram({ store, telemetry, control });
   // Matter / Thread (v2.9): se activa por equipo; el agente habla con el controlador Matter de la Raspberry
   const matter = new MT.MatterService({ store, remote, telemetry, notify: (a) => monitor.notify(a) });
-  remote.onAgentHello = (id) => { control.onHello(id); matter.onHello(id); };
+  // Protocolos (v2.10): RS485/Modbus, Modbus TCP y Telnet por el agente
+  const protocolos = new PR.ProtocolosService({ store, remote, telemetry, notify: (a) => monitor.notify(a) });
+  remote.onAgentProto = (id, m) => protocolos.onAgentMessage(id, m);
+  remote.onAgentHello = (id) => { control.onHello(id); matter.onHello(id); protocolos.onHello(id); };
   remote.onAgentGpio = (id, m) => control.onAgentMessage(id, m);
   remote.onAgentMatter = (id, m) => matter.onAgentMessage(id, m);
-  remote.onAgentGone = (id) => { control.onDisconnect(id); matter.onDisconnect(id); };
+  remote.onAgentGone = (id) => { control.onDisconnect(id); matter.onDisconnect(id); protocolos.onDisconnect(id); };
   // Una sola vez: los SSH/VNC ya publicados deben volver a registrarse para admitir al hub como visitante
   if (!store.getSetting('remoto_hub_visitante')) {
     for (const id of new Set(store.listServices().filter(browserKind).map((s) => s.machine_id))) plugin.requestReload(id);
@@ -2310,7 +2439,7 @@ function main() {
   const kpi = new KPI.KpiService({ store, frps, telemetry, timezone: config.timezone });
   monitor.kpi = kpi;
   let pluginUp = false;
-  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram, kpi, matter });
+  const api = createApi(store, frps, monitor, ai, plugin, { backups, bot, pluginListening: () => pluginUp, snmp: snmpMon, hub: hubFrpc, remote, citas, telemetry, broker, control, dcDiagram, kpi, matter, protocolos });
 
   const requestHandler = async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
@@ -2355,6 +2484,19 @@ function main() {
       const ws = WS.accept(req, socket, { protocols: [] });
       if (!ws) return;
       citas.attach(ws, t);
+      return;
+    }
+    // Terminal Telnet / serie de Protocolos (v2.10): ticket de un uso, mismo control de Origin que las sesiones remotas
+    if (u.pathname === '/api/protocolos/ws') {
+      const origin = req.headers.origin;
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      if (origin) { let oh = ''; try { oh = new URL(origin).host; } catch {} if (oh !== host) return WS.reject(socket, 403, 'Forbidden'); }
+      const t = protocolos?.takeTicket(u.searchParams.get('t'));
+      if (!t) return WS.reject(socket, 403, 'Forbidden');
+      if (head?.length) socket.unshift(head);
+      const ws = WS.accept(req, socket, { protocols: [] });
+      if (!ws) return;
+      protocolos.attach(ws, t, (fn) => requestContext.run({ actor: t.actor }, fn));
       return;
     }
     if (u.pathname !== '/api/remote/ws') return WS.reject(socket, 404, 'Not Found');

@@ -65,8 +65,8 @@ function rel(ts) {
 }
 const num = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const connected = (d) => d?.agent?.online && d.agent.gpio;
-// versión vigente del agente (v1.6: Matter/Thread); con una anterior se ofrece actualizar
-const AGENTE_ACTUAL = '1.6.0';
+// versión vigente del agente (v1.7: Protocolos); con una anterior se ofrece actualizar
+const AGENTE_ACTUAL = '1.7.0';
 const verMenor = (a, b) => {
   const x = String(a || '0').split('.').map(Number); const y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i]; }
@@ -161,7 +161,7 @@ function renderMain() {
       ${canCfg() && (on || d.local?.enabled) ? `<button class="btn small ${d.local?.enabled ? 'ct-on' : ''}" data-act="local" title="Panel local en el equipo">🖥 Panel local${d.local?.enabled ? ' · ' + (d.local.status?.active ? 'activo' : d.local.status?.error ? 'con error' : 'encendido') : ''}</button>` : ''}
       ${(d.pins.length || d.sensors.length) && role() !== 'cliente' ? `<a class="btn small" href="telemetria.html?m=${encodeURIComponent(d.machineId)}" target="_blank" rel="noopener">📈 Gráficas</a>` : ''}
       ${role() === 'admin' && !on ? '<button class="btn primary small" data-act="install">Instalar en el equipo</button>' : ''}
-      ${role() === 'admin' && on && viejo(d) ? `<button class="btn primary small" data-act="install" title="El agente ${esc(d.agent.version)} no está al día (panel local, voltaje, Matter)">⬆ Actualizar agente a ${AGENTE_ACTUAL}</button>` : ''}
+      ${role() === 'admin' && on && viejo(d) ? `<button class="btn primary small" data-act="install" title="El agente ${esc(d.agent.version)} no está al día (panel local, voltaje, Matter, Protocolos)">⬆ Actualizar agente a ${AGENTE_ACTUAL}</button>` : ''}
     </div>
   </div>`;
   if (!on && !d.pins.length && !d.sensors.length) {

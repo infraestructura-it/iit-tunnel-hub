@@ -22,13 +22,14 @@ const ALERT_TYPES = {
   snmp_alert: 'Equipo SNMP',
   gpio_alerta: 'Entrada GPIO',
   matter_alert: 'Dispositivo Matter sin respuesta',
+  proto_alert: 'Equipo Modbus/Telnet sin respuesta',
   server_down: 'Servidor de túneles caído',
   backup_failed: 'Respaldo fallido',
 };
 
 /** Eventos que aparecen en "Actividad reciente". */
 const FEED_KINDS = ['falla_abierta', 'falla_resuelta', 'desconectada', 'reconectada', 'sesion_remota', 'gpio_salida', 'gpio_local',
-  'snmp_alerta', 'snmp_normal', 'matter_accion', 'matter_emparejado', 'matter_sin_respuesta', 'servidor_caido', 'servidor_recuperado', 'respaldo_fallido', 'telemetria_activada', 'cita_creada'];
+  'snmp_alerta', 'snmp_normal', 'matter_accion', 'matter_emparejado', 'matter_sin_respuesta', 'protocolo_escritura', 'protocolo_sin_respuesta', 'terminal_protocolo', 'servidor_caido', 'servidor_recuperado', 'respaldo_fallido', 'telemetria_activada', 'cita_creada'];
 
 // ---------- fechas en la zona horaria del hub ----------
 

@@ -51,9 +51,12 @@ const FEED = {
   matter_accion: ['⏻', 'info', 'Dispositivo Matter accionado'],
   matter_emparejado: ['+', 'ok', 'Dispositivo Matter agregado'],
   matter_sin_respuesta: ['!', 'warn', 'Dispositivo Matter sin respuesta'],
+  protocolo_escritura: ['✎', 'info', 'Escritura Modbus'],
+  protocolo_sin_respuesta: ['!', 'warn', 'Equipo Modbus/Telnet sin respuesta'],
+  terminal_protocolo: ['⇋', 'info', 'Terminal Telnet/serie'],
   cita_creada: ['◷', 'info', 'Cita programada'],
 };
-const ALERT_COLOR = { machine_offline: '#fb7185', tm_alert: '#22d3ee', dc_alert: '#a78bfa', snmp_alert: '#fbbf24', gpio_alerta: '#34f5a4', matter_alert: '#c084fc', server_down: '#fb7185', backup_failed: '#fbbf24' };
+const ALERT_COLOR = { machine_offline: '#fb7185', tm_alert: '#22d3ee', dc_alert: '#a78bfa', snmp_alert: '#fbbf24', gpio_alerta: '#34f5a4', matter_alert: '#c084fc', proto_alert: '#f97316', server_down: '#fb7185', backup_failed: '#fbbf24' };
 
 // ---------- tarjetas ----------
 

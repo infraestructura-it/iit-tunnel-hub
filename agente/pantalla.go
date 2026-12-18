@@ -244,6 +244,7 @@ func capacidades() []string {
 		caps = append(caps, "pantalla")
 	}
 	caps = append(caps, "matter") // v1.6: puente con el controlador Matter de la Raspberry (si el hub lo activa)
+	caps = append(caps, "protocolos") // v1.7: RS485/Modbus RTU, Modbus TCP y Telnet
 	if gpioGlobal != nil { // v1.3: control de GPIO (Raspberry, o el simulador de pruebas)
 		caps = append(caps, "gpio")
 	}

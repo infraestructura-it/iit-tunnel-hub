@@ -1333,6 +1333,7 @@ $('#citas-btn').addEventListener('click', openCitas);
 $('#datacenter-btn').addEventListener('click', () => window.open('datacenter.html', '_blank'));
 $('#tablero-btn').addEventListener('click', () => window.open('tablero.html', '_blank'));
 $('#matter-btn').addEventListener('click', () => window.open('matter.html', '_blank'));
+$('#protocolos-btn').addEventListener('click', () => window.open('protocolos.html', '_blank'));
 $('#telemetria-btn').addEventListener('click', () => window.open('telemetria.html', '_blank'));
 $('#control-btn').addEventListener('click', () => window.open('control.html', '_blank'));
 

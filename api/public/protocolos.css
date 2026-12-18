@@ -1,0 +1,43 @@
+/* Ventana Protocolos (v2.10): usa el esqueleto de Telemetría (tm-*) y las tarjetas KPI (kt). */
+.pr-h { font-family: var(--display); font-size: 15px; margin: 18px 0 10px; }
+.pr-note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
+.pr-note.warn { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); }
+.pr-buses { display: flex; gap: 10px; flex-wrap: wrap; }
+.pr-bus { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 13px; }
+.pr-bus small { display: block; font-size: 11px; color: var(--dim); font-family: var(--code); max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.pr-card .kt-sub { font-family: var(--code); }
+.pr-err, .pr-warn { font-size: 11px; color: var(--red); margin-top: 6px; font-family: var(--code); }
+.pr-warn { color: var(--amber); }
+.pr-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.pr-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #c9d4e3; min-height: 26px; }
+.pr-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-v { font: 600 15px var(--code); color: var(--text); white-space: nowrap; }
+.pr-v small { font-size: 11px; color: var(--muted); margin-left: 3px; font-weight: 400; }
+.pr-v.on { color: var(--green); }
+.pr-v.off { color: var(--dim); }
+.btn.tiny { padding: 2px 8px; font-size: 11px; }
+
+.pr-modal { max-width: 640px; }
+.pr-modal.wide { max-width: 1060px; }
+.pr-modal.narrow { max-width: 440px; }
+.pr-modal .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.pr-modal .row .field { flex: 1; min-width: 110px; }
+.pr-modal h4 { margin: 14px 0 8px; }
+.pr-modal h4 small { font-weight: 400; margin-left: 6px; }
+.pr-modal .actions { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+.pr-modal .actions .spacer { flex: 1; }
+.pr-modal textarea { width: 100%; font-family: var(--code); }
+.pr-regs-wrap { overflow-x: auto; margin-bottom: 8px; }
+.pr-regs { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pr-regs th { text-align: left; font-weight: 600; color: var(--muted); padding: 4px; white-space: nowrap; }
+.pr-regs td { padding: 3px 4px; }
+.pr-regs input, .pr-regs select { width: 100%; min-width: 70px; padding: 5px 6px; font-size: 12px; }
+.pr-regs input.n { min-width: 56px; max-width: 80px; }
+.pr-regs input.rx { min-width: 260px; font-family: var(--code); }
+.pr-regs input[type=checkbox] { width: auto; min-width: 0; accent-color: var(--cyan); }
+.pr-w-coil { display: flex; gap: 10px; margin: 6px 0 12px; }
+.pr-exp { width: 100%; border-collapse: collapse; font: 12px var(--code); margin-top: 12px; }
+.pr-exp th, .pr-exp td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.pr-exp th { color: var(--muted); font-family: var(--mono); }
+.hidden { display: none !important; }

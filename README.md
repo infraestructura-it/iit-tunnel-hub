@@ -402,6 +402,19 @@ Las Raspberry con telemetría (cliente `iit-telemetria.py` o agente `iit-agente`
 
 La Pi 2, 3 y 4 no tienen medidor en su entrada: solo saben si bajó del umbral. En la ventana Telemetría, la cabecera del equipo muestra un resumen ⚡ (*Alimentación correcta*, *Hubo bajo voltaje desde el arranque* o *Bajo voltaje ahora: revise la fuente y el cable*), y las alarmas llegan por los canales de Alertas como cualquier métrica crítica. El agente envía también la temperatura de la CPU.
 
+## Protocolos: RS485/Modbus y Telnet (v2.10)
+
+Ítem **⇋ Protocolos** del menú. La Raspberry de cada sede (agente **iit-agente ≥ 1.7**) habla con los equipos de campo:
+
+- **RS485 / Modbus RTU** con un adaptador USB-RS485 (o el UART de la Pi): medidores de energía, UPS, sensores, PLC, variadores. Pestaña *RS485 · Modbus* → **＋ Bus RS485** (puerto, baudios, paridad) → **＋ Equipo Modbus** con un **perfil** listo (Eastron SDM120/SDM230, SDM630/SDM72, sensor XY-MD02) o *Genérico* con los registros del manual (función, dirección desde 0, formato u16/i16/u32/i32/f32, orden de palabras, escala, offset, unidad).
+- **Modbus TCP** a equipos o pasarelas de la LAN de la sede (mismo formulario, conexión *Red*).
+- **Escribir** consignas y bobinas marcadas como escribibles (✎), con registro de quién lo hizo.
+- **Explorador**: lee un rango de registros (u16, i16, hex y float32) para descubrir un equipo sin escribir nada.
+- **Telnet**: *consultas automáticas* (entra con usuario y clave, manda comandos y toma números con una expresión regular, p. ej. `Battery State Of Charge:\s*([\d.]+)`) y **terminal Telnet** en el navegador hacia switches, tarjetas de UPS o PLC de la sede.
+- **Terminal serie** en el navegador sobre un bus RS485/RS232 (eco local, fin de línea y vista hex); mientras está abierta, el sondeo de ese bus se pausa.
+
+Todo queda solo en la **red local de la sede** (el hub y el agente rechazan direcciones públicas). Las lecturas entran a **Telemetría** y al **Tablero** (`modbus.<equipo>.<registro>`, `telnet.<consulta>.<valor>`) con umbrales y alertas; un equipo que deja de responder más de 2 minutos genera una alerta.
+
 ## Matter y Thread (v2.9)
 
 Ítem **⬡ Matter** del menú. Conecta al hub dispositivos **Matter** de cualquier marca (enchufes, luces, interruptores, sensores de temperatura/humedad/puerta/presencia/CO₂, medidores de energía…) por **Wi-Fi, Ethernet o Thread**, a través de la Raspberry de cada sede. Se **activa por equipo**, solo donde hace falta.
@@ -585,6 +598,13 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/matter/:id/wifi` | `{ssid, password}` Wi-Fi para dispositivos Matter por Wi-Fi; el hub no la guarda (personal) |
 | POST | `/api/matter/:id/devices/:node/command` | `{endpoint, action: on\|off\|toggle\|nivel, value?}` (cualquier rol que vea la sede) |
 | PATCH / DELETE | `/api/matter/:id/devices/:node` | `{name}` · quitar el dispositivo del controlador (personal) |
+| GET | `/api/protocolos` · `/api/protocolos/:id` | Equipos con Protocolos: buses RS485, equipos Modbus con sus lecturas, consultas Telnet, perfiles (cliente: solo lecturas) |
+| PUT / DELETE | `/api/protocolos/:id/buses/:bid` | `{nombre, puerto, baudios, paridad, datos, parada}` bus RS485 (personal) |
+| POST · PUT / DELETE | `/api/protocolos/:id/equipos` · `/:eid` | Equipo Modbus `{nombre, perfil, transporte: rtu\|tcp, bus \| host+puertoTcp, unidad, intervalo, timeout, registros[]}` (personal) |
+| POST | `/api/protocolos/:id/equipos/:eid/escribir` | `{clave, valor}` en un registro escribible (personal, auditado) |
+| POST | `/api/protocolos/:id/leer` | Explorador: `{bus \| host+puertoTcp, unidad, funcion, dir, cant ≤ 64}` (personal) |
+| POST · PUT / DELETE | `/api/protocolos/:id/consultas` · `/:qid` | Consulta Telnet `{nombre, host, puerto, usuario, clave, comandos, patrones[], intervalo}`; la clave no se devuelve (personal) |
+| POST | `/api/protocolos/:id/terminal` | `{tipo: telnet, host, puerto}` o `{tipo: serie, bus}` ⇒ ticket de un uso para `terminal.html` (personal) |
 | GET | `/api/tablero` | Indicadores de la operación (disponibilidad, fallas, alertas, Datacenter, telemetría destacada; el personal además ve actividad y sesiones remotas). Respeta la visibilidad por cliente |
 | GET / PUT | `/api/dc/diagram/:id` · `/api/dc/diagram/:id/elements/:el` | Diagrama Tier I de una sede (estado en vivo) · nombre, oculto y fuentes de un equipo `{label, hidden, links:[{type: dc\|cam\|tm\|gpio, machineId, ref}]}` |
 | GET | `/api/dc/diagram/:id/sources` | Sensores, cámaras, métricas y GPIO que se pueden vincular |

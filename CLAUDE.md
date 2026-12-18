@@ -69,9 +69,14 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/clientes/iit-matter.sh` | Instalador en la Raspberry: Docker, controlador Matter (matterjs-server en 127.0.0.1:5580) y, con `--thread`, OpenThread Border Router con el dongle; forma la red y guarda el dataset |
 | `agente/matter.go` | Agente 1.6: puente con el controlador Matter local (WebSocket, `start_listening`, filtro de atributos `matterAttrs`, órdenes permitidas, dataset Thread) |
 | `test/mock-matter.js`, `test/matter-instalador.sh` | Controlador Matter simulado (misma API WebSocket) y prueba del instalador con docker simulado |
+| `api/src/protocolos.js` | Protocolos (v2.10): `ProtocolosService` (tablas `proto_buses`/`proto_devices`/`proto_queries`), validación (`normalizeBus`, `normalizeDevice`, `normalizeQuery`), perfiles (`PROFILES`: Eastron SDM120/SDM630, XY-MD02, genérico), config al agente, lecturas → Telemetría `iit/<id>/modbus` y `iit/<id>/telnet`, alertas `proto_alert`/`proto_ok`, escritura, explorador, tickets y puente de las terminales |
+| `api/public/protocolos.html`, `protocolos.js`, `protocolos.css` | Ventana Protocolos: pestañas RS485·Modbus y Telnet, buses, equipos con registros (perfiles), escribir, explorador, consultas Telnet, abrir terminales |
+| `api/public/terminal.html`, `terminal.js` | Terminal Telnet / serie con xterm.js (ticket en el fragmento `#t=`), eco local, fin de línea y vista hex |
+| `agente/modbus.go`, `agente/serie_linux.go`, `agente/serie_otros.go`, `agente/telnet.go`, `agente/protocolos.go` | Agente 1.7: Modbus RTU/TCP (CRC, tramas, formatos, agrupación de registros), puerto serie con termios, cliente Telnet (negociación mínima, login, patrones), sondeo, escritura, explorador y terminales |
+| `test/sim-protocolos.py`, `test/term-client.js` | Simulador de campo (bus RS485 en pseudo-terminal con medidor y sensor, Modbus TCP de un PLC, Telnet de una UPS) y cliente de la terminal para las pruebas |
 | `api/src/plugin.js` | Lógica del server plugin (Login, NewProxy, CloseProxy, NewUserConn, NewWorkConn, Ping) |
 | `api/src/machines.js` | Validación, tokens (SHA-256, comparación en tiempo constante), slugs, generación de `frpc.toml`, accesos stcp (`normalizeAccess`, `accessToml`, `rdpFile`) |
-| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`, `kpi_uptime`, `alert_log`; `matter_*` los crea `matter.js`), migraciones y consultas |
+| `api/src/db.js` | Esquema SQLite (`machines`, `services`, `service_access`, `groups`, `clients`, `tm_*`, `users`, `user_clients`, `sessions`, `events`, `settings`, `ai_*`, `snmp_*`, `enrollments`, `kpi_uptime`, `alert_log`; `matter_*` y `proto_*` los crean `matter.js` y `protocolos.js`), migraciones y consultas |
 | `api/src/alerts.js` | Monitor de estado (cada `ALERT_CHECK_SECONDS`) y envío de alertas por Telegram y webhooks; configuración en la tabla `settings` |
 | `api/src/ai.js` | Agente Claude: herramientas, bucle tool_use, conversaciones, aprobaciones, diagnóstico de alertas, uso |
 | `api/src/ai-scope.js` | Alcance de IA por máquina: validación, vistas sin secretos, ejecución HTTP por frps y SSH con clave del hub |
@@ -110,7 +115,7 @@ Máquina cliente: frpc ──túnel saliente──▶ frps :7000
 | `api/public/cita.html`, `cita.js`, `cita.css` | Página pública de la sala: ingreso por código → WebRTC cámara a cámara + chat + envío de imagen. Cámara/micrófono requieren HTTPS o 127.0.0.1; el chat funciona en http |
 | `test/cita-relay.js` | Cliente de prueba de la sala (dos participantes): verifica el relay de señalización y chat |
 | `test/mock-smtp.js` | Servidor SMTP simulado para las pruebas (EHLO/AUTH/MAIL/RCPT/DATA; guarda cada correo como línea JSON) |
-| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (375 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
+| `test/e2e.sh` | Prueba de punta a punta con frps/frpc reales (388 casos; desde Windows: `test/e2e-wsl.ps1`; SNMP requiere root, `snmpd` y `snmpsim-command-responder`) |
 
 ## Comandos
 
@@ -253,6 +258,16 @@ Panel local: `http://127.0.0.1:8090`. Primera vez: crear el administrador con el
 - Wi-Fi para Matter (`POST …/wifi`): se entrega al controlador de la Raspberry; **el hub no guarda la clave** (el evento solo lleva el SSID).
 - Lecturas → Telemetría `iit/<id>/matter`: `matter.n<nodo>.<campo>` (campo con `_<endpoint>` si se repite); etiquetas "Nombre · Campo" y unidad las pone `#labels` (al renombrar se recalculan). Como mucho una ingesta cada 5 s por sede. Máx. 100 dispositivos por sede.
 - Disponibilidad: un nodo sin responder > 120 s ⇒ `matter_alert` (evento `matter_sin_respuesta`); al volver ⇒ `matter_ok`. Cuenta en el Tablero (`KPI.ALERT_TYPES`).
+
+## Protocolos (v2.10): reglas (no romper)
+
+- Lo hace el agente **iit-agente ≥ 1.7** (capacidad `protocolos`): `proto_config {buses, equipos, consultas}` al saludar y en cada cambio (`protocolos.push`). El agente sondea cada equipo a su intervalo y manda `proto_lecturas {tipo: modbus|telnet, id, datos, error, aviso}` y `proto_estado {puertos, buses, terminales}` (al aplicar, a los 4 s y cada 30 s). `remote.js`: ≤ 30 lecturas/estados por segundo y ≤ 300 `proto_term_rx` por segundo por agente.
+- **Puertos serie**: solo rutas de `PORT_RE` (`/dev/ttyUSB*`, `ttyACM*`, `ttyAMA*`, `ttyS*`, `serial0/1`, `/dev/serial/by-id|by-path/…`); el agente las vuelve a validar (`rutaSerieValida`) y solo acepta `/dev/pts/*` con `IIT_AGENTE_SERIE_TEST=1` (pruebas). termios en modo crudo; lecturas con plazos del runtime. Un bus = un puerto (no se repite). Borrar un bus en uso ⇒ 409.
+- **Solo red local**: Modbus TCP, consultas y terminales Telnet solo hacia IP privadas, enlace local, CGNAT/ZeroTier o loopback. El hub rechaza IPv4 públicas al guardar (`validHost`) y el agente verifica **todas** las direcciones al resolver (`hostLocal`).
+- **Escribir** solo registros marcados `escribible` (bobinas fn 1 → fn 5; holding fn 3 → fn 6 o 16 con escala/offset inversos). Staff + `mustMachine` write, evento `protocolo_escritura` con el actor. El agente solo escribe registros que estén en su configuración. Leer: cualquier rol que vea la máquina (cliente sin direcciones, formatos, host ni expresiones).
+- **Consultas Telnet**: comandos (1–10, sin caracteres de control) y patrones con **un grupo** de captura; sin referencias ni lookaround (el agente usa RE2). La clave se guarda en `proto_queries.secret` y **solo viaja al agente**; la API da `claveSet` (vacía conserva, `null` la quita).
+- **Terminales** (`POST …/terminal {tipo: telnet, host, puerto} | {tipo: serie, bus}`, staff + write): ticket de un uso de 60 s; la página `terminal.html` lo lleva en el fragmento. WS `/api/protocolos/ws?t=` (mismo control de Origin que las sesiones remotas): el hub pide `proto_term_abrir` al agente, puentea binario ↔ `proto_term_tx`/`proto_term_rx` (base64) y cierra con `proto_term_cerrar`/`proto_term_fin`. Máx. 3 por agente, 15 min sin actividad ⇒ se cierra. La terminal serie **pausa el sondeo de ese bus** y lo devuelve al cerrar. Auditoría `terminal_protocolo` / `terminal_protocolo_fin` (duración y bytes).
+- Lecturas → Telemetría: `modbus.<equipo>.<clave>` y `telnet.<consulta>.<clave>`, etiqueta "Nombre · Registro" y unidad. Equipo con error > 120 s ⇒ `proto_alert` (evento `protocolo_sin_respuesta`); al volver ⇒ `proto_ok`. Límites: 4 buses, 32 equipos (32 registros c/u) y 16 consultas por Raspberry; comparten el límite de 64 métricas por equipo de Telemetría.
 
 ## Control de GPIO (v2.4): reglas (no romper)
 
