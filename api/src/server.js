@@ -42,8 +42,9 @@ const DD = require('./dc-diagram');
 const KPI = require('./kpi');
 const MT = require('./matter');
 const PR = require('./protocolos');
+const PBK = require('./protocolos-bk');
 
-const VERSION = '2.10.0';
+const VERSION = '2.11.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 // ---------- utilidades HTTP ----------
@@ -341,10 +342,10 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const counts = protocolos.counts();
     const list = visibleMachines(ctx).map((m) => {
       const ag = remote?.agentInfo(m.id) || null;
-      const c = counts.get(m.id) || { buses: 0, devices: 0, queries: 0 };
+      const c = counts.get(m.id) || { buses: 0, devices: 0, queries: 0, bacnet: 0, knx: 0 };
       return { machineId: m.id, name: m.name, client: m.client, os: ag?.os || '', agent: ag ? { online: true, version: ag.version, protocolos: ag.caps.includes('protocolos') } : { online: false }, ...c };
     });
-    return [200, ctx.role === 'cliente' ? list.filter((d) => d.devices || d.queries) : list];
+    return [200, ctx.role === 'cliente' ? list.filter((d) => d.devices || d.queries || d.bacnet || d.knx) : list];
   }, 'any');
 
   route('GET', '/api/protocolos/:id', async (_req, p, ctx) => {
@@ -352,8 +353,8 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const m = mustMachine(p.id, ctx, { write: false });
     const client = ctx.role === 'cliente';
     const v = protocolos.view(m, { client });
-    if (client && !v.equipos.length && !v.consultas.length) throw new M.HttpError(404, 'máquina no encontrada');
-    return [200, { ...v, canConfigure: !client && ctx.canWrite(m), ...(client ? {} : { perfiles: PR.profilesView(), funciones: PR.FUNCS, baudios: PR.BAUDS }) }];
+    if (client && !v.equipos.length && !v.consultas.length && !v.bacnet.length && !v.knx?.direcciones.length) throw new M.HttpError(404, 'máquina no encontrada');
+    return [200, { ...v, canConfigure: !client && ctx.canWrite(m), ...(client ? {} : { perfiles: PR.profilesView(), funciones: PR.FUNCS, baudios: PR.BAUDS, ...PBK.catalogs() }) }];
   }, 'any');
 
   route('PUT', '/api/protocolos/:id/buses/:bid', async (req, p, ctx) => {
@@ -361,7 +362,8 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     const m = mustMachine(p.id, ctx);
     const b = await pr(async () => protocolos.saveBus(m.id, PR.normalizeBus(p.bid, await readJson(req))));
     protoPush(m);
-    store.event(m.id, 'protocolo_bus', `${b.name}: ${b.port} ${b.baud} ${b.data_bits}${b.parity}${b.stop_bits}`, 0);
+    const gw = b.gateway ? ` · pasarela Modbus TCP :${b.gateway.puerto} (${b.gateway.acceso === 'red' ? `red: ${b.gateway.permitidas.join(', ')}` : 'solo el equipo'}${b.gateway.soloLectura ? ', solo lectura' : ', con escritura'})` : '';
+    store.event(m.id, 'protocolo_bus', `${b.name}: ${b.port} ${b.baud} ${b.data_bits}${b.parity}${b.stop_bits}${gw}`, 0);
     return [200, protocolos.view(m)];
   });
 
@@ -449,9 +451,123 @@ function createApi(store, frps, monitor, ai, plugin, extra = {}) {
     } else if (body.tipo === 'telnet') {
       open = await pr(async () => ({ tipo: 'telnet', host: PR.validHost(body.host), puerto: Number(body.puerto ?? 23) }));
       if (!Number.isInteger(open.puerto) || open.puerto < 1 || open.puerto > 65535) throw M.bad('puerto inválido');
-    } else throw M.bad('tipo: telnet o serie');
+    } else if (body.tipo === 'knx_monitor') {
+      const k = protocolos.knx(m.id);
+      if (!k || !k.enabled) throw new M.HttpError(409, 'KNX no está activo en este equipo');
+      if (!protocolos.agentCanBK(m.id)) throw new M.HttpError(409, 'el agente del equipo no soporta KNX: actualícelo (iit-agente ≥ 1.8)');
+      open = { tipo: 'knx_monitor' };
+    } else throw M.bad('tipo: telnet, serie o knx_monitor');
     const ticket = protocolos.ticket(m.id, ctx.actor, open);
-    return [201, { ticket, ws: '/api/protocolos/ws', machine: { id: m.id, name: m.name }, tipo: open.tipo, label: open.tipo === 'telnet' ? `${open.host}:${open.puerto}` : `${open.bus} (${open.ruta})` }];
+    const label = open.tipo === 'telnet' ? `${open.host}:${open.puerto}` : open.tipo === 'serie' ? `${open.bus} (${open.ruta})` : 'Monitor de bus KNX';
+    return [201, { ticket, ws: '/api/protocolos/ws', machine: { id: m.id, name: m.name }, tipo: open.tipo, label }];
+  });
+
+  // ---------- BACnet/IP (v2.11) ----------
+  route('POST', '/api/protocolos/:id/bacnet/descubrir', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    return [200, await pr(async () => protocolos.discoverBacnet(m.id, await readJson(req)))];
+  });
+
+  route('POST', '/api/protocolos/:id/bacnet/objetos', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    return [200, await pr(async () => protocolos.bacnetObjects(m.id, await readJson(req)))];
+  });
+
+  const saveBac = async (req, p, ctx, id) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req);
+    const d = await pr(() => protocolos.saveBacnet(m.id, id, PBK.normalizeBacnetDevice(body)));
+    protoPush(m);
+    store.event(m.id, id ? 'protocolo_equipo_editado' : 'protocolo_equipo', `${d.name} · BACnet ${d.host}:${d.port} · dispositivo ${d.instance} · ${d.objects.length} objetos${d.cov ? ' · COV' : ''}`, 0);
+    return [id ? 200 : 201, protocolos.bacnetView(m.id, d)];
+  };
+  route('POST', '/api/protocolos/:id/bacnet', (req, p, ctx) => saveBac(req, p, ctx, null));
+  route('PUT', '/api/protocolos/:id/bacnet/:bid', (req, p, ctx) => saveBac(req, p, ctx, p.bid));
+
+  route('DELETE', '/api/protocolos/:id/bacnet/:bid', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const d = await pr(() => protocolos.deleteBacnet(m.id, p.bid));
+    protoPush(m);
+    store.event(m.id, 'protocolo_equipo_quitado', `${d.name} (BACnet)`, 0);
+    return [200, { deleted: d.id }];
+  });
+
+  route('POST', '/api/protocolos/:id/bacnet/:bid/escribir', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const r = await pr(() => protocolos.writeBacnet(m.id, p.bid, String(body.clave || ''), body.valor === null ? null : body.valor, body.prioridad));
+    store.event(m.id, 'bacnet_escritura', `${r.device.name} · ${r.object.nombre} → ${r.value === null ? 'liberado' : `${r.value}${r.object.unidad ? ' ' + r.object.unidad : ''}`} (prioridad ${r.priority})`, 0);
+    return [200, protocolos.bacnetView(m.id, protocolos.bacnetDevice(m.id, p.bid))];
+  });
+
+  // ---------- KNX (v2.11) ----------
+  route('PUT', '/api/protocolos/:id/knx', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const k = await pr(async () => protocolos.saveKnx(m.id, PBK.normalizeKnx(await readJson(req))));
+    protoPush(m);
+    store.event(m.id, 'protocolo_knx', `interfaz KNX/IP ${k.host}:${k.port}${k.enabled ? '' : ' (pausada)'}`, 0);
+    return [200, protocolos.knxView(m.id)];
+  });
+
+  route('DELETE', '/api/protocolos/:id/knx', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const k = await pr(() => protocolos.deleteKnx(m.id));
+    protoPush(m);
+    store.event(m.id, 'protocolo_knx_quitado', `interfaz KNX/IP ${k.host}:${k.port}`, 0);
+    return [200, { deleted: true }];
+  });
+
+  // Importar de ETS (.knxproj sin contraseña o CSV de direcciones de grupo): solo devuelve la lista, no guarda
+  route('POST', '/api/protocolos/:id/knx/importar', async (req, p, ctx) => {
+    mustProto();
+    mustMachine(p.id, ctx);
+    const body = await readJson(req, 28 * 1024 * 1024);
+    if (typeof body.b64 !== 'string' || !/^[A-Za-z0-9+/=\s]+$/.test(body.b64)) throw M.bad('envíe el archivo en base64');
+    const rows = await pr(async () => PBK.importEts(body.nombre, Buffer.from(body.b64, 'base64')));
+    return [200, { total: rows.length, soportadas: rows.filter((r) => r.dpt).length, direcciones: rows.slice(0, PBK.MAX_KNX_ADDR * 5) }];
+  });
+
+  route('PUT', '/api/protocolos/:id/knx/direcciones', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const body = await readJson(req, 1024 * 1024);
+    const n = await pr(() => protocolos.saveKnxAddresses(m.id, body.direcciones, { replace: !!body.reemplazar }));
+    protoPush(m);
+    store.event(m.id, body.importado ? 'knx_importado' : 'protocolo_knx_direcciones', `${n} direcciones de grupo${body.reemplazar ? ' (lista reemplazada)' : ''}${body.importado ? ` desde ${String(body.importado).slice(0, 60)}` : ''}`, 0);
+    return [200, protocolos.knxView(m.id)];
+  });
+
+  route('DELETE', '/api/protocolos/:id/knx/direcciones/:ga', async (_req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    const a = await pr(() => protocolos.deleteKnxAddress(m.id, String(p.ga).replace(/-/g, '/')));
+    protoPush(m);
+    store.event(m.id, 'protocolo_knx_direcciones', `quitada ${a.ga} ${a.name}`, 0);
+    return [200, { deleted: a.ga }];
+  });
+
+  route('POST', '/api/protocolos/:id/knx/escribir', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    if (!m.enabled) throw new M.HttpError(409, 'la máquina está deshabilitada');
+    const body = await readJson(req);
+    const r = await pr(() => protocolos.writeKnx(m.id, body.ga, body.valor));
+    store.event(m.id, 'knx_escritura', `${r.address.ga} ${r.address.name} → ${r.value}${r.address.unit ? ' ' + r.address.unit : ''}`, 0);
+    return [200, { ga: r.address.ga, valor: r.value }];
+  });
+
+  route('POST', '/api/protocolos/:id/knx/leer', async (req, p, ctx) => {
+    mustProto();
+    const m = mustMachine(p.id, ctx);
+    return [200, await pr(async () => protocolos.readKnx(m.id, (await readJson(req)).ga))];
   });
 
   // ---------- Matter / Thread (v2.9) ----------
@@ -2496,7 +2612,9 @@ function main() {
       if (head?.length) socket.unshift(head);
       const ws = WS.accept(req, socket, { protocols: [] });
       if (!ws) return;
-      protocolos.attach(ws, t, (fn) => requestContext.run({ actor: t.actor }, fn));
+      const run = (fn) => requestContext.run({ actor: t.actor }, fn);
+      if (t.open.tipo === 'knx_monitor') protocolos.attachMonitor(ws, t, run);
+      else protocolos.attach(ws, t, run);
       return;
     }
     if (u.pathname !== '/api/remote/ws') return WS.reject(socket, 404, 'Not Found');

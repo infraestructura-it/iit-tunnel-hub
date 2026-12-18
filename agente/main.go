@@ -1,4 +1,4 @@
-// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3), panel local (v1.4), Matter/Thread (v1.6) y Protocolos: RS485/Modbus y Telnet (v1.7).
+// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3), panel local (v1.4), Matter/Thread (v1.6) Protocolos: RS485/Modbus y Telnet (v1.7) y BACnet/IP, KNX y pasarela Modbus (v1.8).
 //
 // Corre en el equipo del cliente junto a frpc. Mantiene un WebSocket con el hub (autenticado con el
 // token de la máquina) y, cuando un técnico abre "Pantalla" en el panel, recibe la oferta WebRTC del
@@ -34,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.7.0"
+const version = "1.8.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
@@ -245,7 +245,8 @@ func run(cfg config) error {
 			}
 		case "matter_config", "matter_comisionar", "matter_comando", "matter_quitar", "matter_wifi":
 			matterGlobal.manejarMensaje(m)
-		case "proto_config", "proto_escribir", "proto_leer", "proto_term_abrir", "proto_term_tx", "proto_term_cerrar":
+		case "proto_config", "proto_escribir", "proto_leer", "proto_term_abrir", "proto_term_tx", "proto_term_cerrar",
+			"proto_bacnet_descubrir", "proto_bacnet_objetos", "proto_bacnet_escribir", "proto_knx_escribir", "proto_knx_leer", "proto_knx_monitor":
 			protoGlobal.manejarMensaje(m)
 		case "config":
 			select {

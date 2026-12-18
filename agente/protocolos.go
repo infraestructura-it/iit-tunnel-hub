@@ -10,6 +10,10 @@ package main
 //   proto_term_abrir / proto_term_tx / proto_term_cerrar  terminal Telnet o serie en el navegador;
 //                   la salida viaja en "proto_term_rx" y el cierre en "proto_term_fin".
 // Mientras una terminal usa un puerto serie, el sondeo de ese bus se pausa.
+//
+// v1.8: BACnet/IP y KNX (protocolos_bk.go) y la pasarela Modbus TCP → RTU por bus (pasarela.go).
+//   proto_bacnet_descubrir / proto_bacnet_objetos / proto_bacnet_escribir, proto_knx_escribir /
+//   proto_knx_leer (con id) y proto_knx_monitor {activo} (el agente manda cada telegrama en proto_knx_tg).
 
 import (
 	"encoding/base64"
@@ -33,6 +37,13 @@ type busCfg struct {
 	Paridad string `json:"paridad"`
 	Datos   int    `json:"datos"`
 	Parada  int    `json:"parada"`
+
+	Pasarela *pasarelaCfg `json:"pasarela,omitempty"`
+}
+
+// mismoPuerto: misma configuración eléctrica (no hace falta reabrir el puerto).
+func (b busCfg) mismoPuerto(o busCfg) bool {
+	return b.Puerto == o.Puerto && b.Baudios == o.Baudios && b.Paridad == o.Paridad && b.Datos == o.Datos && b.Parada == o.Parada
 }
 
 type equipoCfg struct {
@@ -50,6 +61,9 @@ type protoCfg struct {
 	Buses     []busCfg      `json:"buses"`
 	Equipos   []equipoCfg   `json:"equipos"`
 	Consultas []consultaCfg `json:"consultas"`
+
+	Bacnet []bacEquipoCfg `json:"bacnet"`
+	KNX    *knxCfg        `json:"knx"`
 }
 
 type busRT struct {
@@ -107,9 +121,12 @@ type protoCtl struct {
 	stop    chan struct{}
 	terms   map[string]*terminal
 	errores map[string]string
+	gws     map[string]*pasarela
+
+	protoExt
 }
 
-var protoGlobal = &protoCtl{buses: map[string]*busRT{}, tcp: map[string]*mbtcp{}, terms: map[string]*terminal{}, errores: map[string]string{}}
+var protoGlobal = &protoCtl{buses: map[string]*busRT{}, tcp: map[string]*mbtcp{}, terms: map[string]*terminal{}, errores: map[string]string{}, gws: map[string]*pasarela{}}
 
 func (p *protoCtl) conectar(send func(msg)) {
 	p.mu.Lock()
@@ -162,6 +179,9 @@ func (p *protoCtl) manejarMensaje(m msg) bool {
 			p.terminalCerrar(a.Sesion, "cerrada desde el navegador")
 		}
 		return true
+	case "proto_knx_monitor":
+		p.knxMonitor(m.Proto)
+		return true
 	}
 	if m.ID == "" {
 		return true
@@ -178,6 +198,16 @@ func (p *protoCtl) manejarMensaje(m msg) bool {
 			res, err = p.leer(m.Proto)
 		case "proto_term_abrir":
 			err = p.terminalAbrir(m.Proto)
+		case "proto_bacnet_descubrir":
+			res, err = p.bacDescubrir(m.Proto)
+		case "proto_bacnet_objetos":
+			res, err = p.bacObjetos(m.Proto)
+		case "proto_bacnet_escribir":
+			err = p.bacEscribir(m.Proto)
+		case "proto_knx_escribir":
+			err = p.knxEscribir(m.Proto)
+		case "proto_knx_leer":
+			res, err = p.knxLeer(m.Proto)
 		default:
 			err = fmt.Errorf("orden desconocida: %s", m.Type)
 		}
@@ -197,12 +227,18 @@ func (p *protoCtl) aplicar(c protoCfg) {
 	if p.stop != nil {
 		close(p.stop)
 	}
+	nuevos := map[string]busCfg{}
+	for _, b := range c.Buses {
+		nuevos[b.ID] = b
+	}
 	for id, b := range p.buses {
-		// un bus en uso por una terminal se conserva (la terminal lo libera al cerrarse)
+		// se conserva el bus si sigue igual (o si lo usa una terminal: ella lo libera al cerrarse)
 		b.mu.Lock()
 		enT := b.enTerminal
+		n, sigue := nuevos[id]
+		igual := sigue && n.mismoPuerto(b.cfg)
 		b.mu.Unlock()
-		if !enT {
+		if !igual && !enT {
 			b.cerrar()
 			delete(p.buses, id)
 		}
@@ -214,18 +250,41 @@ func (p *protoCtl) aplicar(c protoCfg) {
 	p.cfg = c
 	for _, b := range c.Buses {
 		if old := p.buses[b.ID]; old != nil {
+			old.mu.Lock()
 			old.cfg = b
+			old.mu.Unlock()
 			continue
 		}
 		p.buses[b.ID] = &busRT{cfg: b}
+	}
+	if p.gws == nil {
+		p.gws = map[string]*pasarela{}
+	}
+	// pasarelas: se reinician solo si cambió su configuración o el bus
+	for id, g := range p.gws {
+		b := p.buses[id]
+		n, ok := nuevos[id]
+		if !ok || b == nil || g.bus != b || n.Pasarela == nil || !n.Pasarela.Activo || n.Pasarela.firma() != g.firma {
+			g.cerrar()
+			delete(p.gws, id)
+		}
+	}
+	for _, b := range c.Buses {
+		if b.Pasarela != nil && b.Pasarela.Activo && p.gws[b.ID] == nil {
+			p.gws[b.ID] = iniciarPasarela(p.buses[b.ID], *b.Pasarela)
+		}
 	}
 	p.errores = map[string]string{}
 	p.stop = make(chan struct{})
 	stop := p.stop
 	p.mu.Unlock()
-	if len(c.Equipos)+len(c.Consultas) > 0 {
-		log.Printf("Protocolos: %d buses, %d equipos Modbus, %d consultas Telnet", len(c.Buses), len(c.Equipos), len(c.Consultas))
+	if len(c.Equipos)+len(c.Consultas)+len(c.Bacnet) > 0 || c.KNX != nil {
+		log.Printf("Protocolos: %d buses, %d equipos Modbus, %d consultas Telnet, %d equipos BACnet, KNX %v", len(c.Buses), len(c.Equipos), len(c.Consultas), len(c.Bacnet), c.KNX != nil)
 	}
+	for i, e := range c.Bacnet {
+		go p.sondearBACnet(e, stop, time.Duration(i)*400*time.Millisecond)
+	}
+	p.aplicarKNX(c.KNX, stop)
 	for i, e := range c.Equipos {
 		go p.sondear(e, stop, time.Duration(i)*300*time.Millisecond)
 	}
@@ -353,7 +412,17 @@ func (p *protoCtl) estado() map[string]any {
 		buses[id] = map[string]any{"abierto": b.t != nil, "terminal": b.enTerminal, "error": b.err}
 		b.mu.Unlock()
 	}
-	return map[string]any{"puertos": puertosSerie(), "buses": buses, "terminales": len(p.terms)}
+	pas := map[string]any{}
+	for id, g := range p.gws {
+		pas[id] = g.estado()
+	}
+	out := map[string]any{"puertos": puertosSerie(), "buses": buses, "terminales": len(p.terms), "pasarelas": pas}
+	p.mu.Unlock()
+	for k, v := range p.estadoExt() {
+		out[k] = v
+	}
+	p.mu.Lock()
+	return out
 }
 
 func (p *protoCtl) informarEstado(stop chan struct{}) {

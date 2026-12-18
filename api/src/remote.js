@@ -86,11 +86,12 @@ class RemoteService {
         try { this.onAgentGpio?.(machineId, m); } catch (e) { this.log.error?.(`agente (gpio): ${e.message}`); }
         return;
       }
-      if (m && !m.id && (m.type === 'proto_lecturas' || m.type === 'proto_estado' || m.type === 'proto_term_rx' || m.type === 'proto_term_fin')) {
-        // Protocolos (v2.10): lecturas y estado ≤ 30/s; la salida de las terminales ≤ 300/s por agente
+      if (m && !m.id && (m.type === 'proto_lecturas' || m.type === 'proto_estado' || m.type === 'proto_term_rx' || m.type === 'proto_term_fin' || m.type === 'proto_knx_tg')) {
+        // Protocolos (v2.10): lecturas y estado ≤ 30/s; la salida de las terminales ≤ 300/s por agente;
+        // telegramas del monitor KNX (v2.11) ≤ 60/s
         const t = Date.now();
-        if (t - (a.ptWin || 0) >= 1000) { a.ptWin = t; a.ptN = 0; a.ptRx = 0; }
-        if (m.type === 'proto_term_rx' ? ++a.ptRx > 300 : ++a.ptN > 30) return;
+        if (t - (a.ptWin || 0) >= 1000) { a.ptWin = t; a.ptN = 0; a.ptRx = 0; a.ptTg = 0; }
+        if (m.type === 'proto_term_rx' ? ++a.ptRx > 300 : m.type === 'proto_knx_tg' ? ++a.ptTg > 60 : ++a.ptN > 30) return;
         if (!a.caps.includes('protocolos')) return;
         try { this.onAgentProto?.(machineId, m); } catch (e) { this.log.error?.(`agente (protocolos): ${e.message}`); }
         return;
