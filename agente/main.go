@@ -1,4 +1,4 @@
-// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3) y panel local (v1.4).
+// iit-agente — agente de IIT Tunnel Hub: pantalla por WebRTC, telemetría (v1.2; voltaje y temperatura de la Raspberry en v1.5), control de GPIO (v1.3), panel local (v1.4) y Matter/Thread (v1.6).
 //
 // Corre en el equipo del cliente junto a frpc. Mantiene un WebSocket con el hub (autenticado con el
 // token de la máquina) y, cuando un técnico abre "Pantalla" en el panel, recibe la oferta WebRTC del
@@ -34,7 +34,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-const version = "1.5.0"
+const version = "1.6.0"
 
 type config struct {
 	Hub     string `json:"hub"`     // http(s)://host:puerto del hub
@@ -66,6 +66,8 @@ type msg struct {
 	Pin   *int            `json:"pin,omitempty"`
 	Valor *int            `json:"valor,omitempty"`
 	Ms    int             `json:"ms,omitempty"`
+	// Matter (v1.6): configuración, órdenes, respuestas y estado del controlador local
+	Matter json.RawMessage `json:"matter,omitempty"`
 }
 
 const chunk = 16 * 1024 // tamaño máximo por mensaje del canal de datos (compatible con todos los navegadores)
@@ -196,6 +198,8 @@ func run(cfg config) error {
 		gpioGlobal.conectar(send)
 		defer gpioGlobal.conectar(nil)
 	}
+	matterGlobal.conectar(send)
+	defer matterGlobal.conectar(nil)
 	// Telemetría: arranca apagada; el hub la activa con "config" si el equipo la tiene activa en el panel
 	tmCfg := make(chan int, 4)
 	go bucleTelemetria(tmCfg, done, send)
@@ -235,6 +239,8 @@ func run(cfg config) error {
 			} else if m.ID != "" {
 				send(msg{Type: "gpio_error", ID: m.ID, Message: "este equipo no tiene GPIO"})
 			}
+		case "matter_config", "matter_comisionar", "matter_comando", "matter_quitar", "matter_wifi":
+			matterGlobal.manejarMensaje(m)
 		case "config":
 			select {
 			case tmCfg <- m.Intervalo:

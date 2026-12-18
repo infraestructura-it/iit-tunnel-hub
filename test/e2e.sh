@@ -653,9 +653,13 @@ if [ -x "$AGENTE" ]; then
   # vcgencmd falso: una Raspberry con la fuente débil (voltaje de la Pi, v2.7)
   mkdir -p "$WORK/fakebin"
   printf '#!/bin/sh\ncase "$1" in\n  measure_volts) echo "volt=0.8563V" ;;\n  get_throttled) echo "throttled=0x50005" ;;\n  pmic_read_adc) echo " EXT5V_V volt(24)=4.71012000V" ;;\nesac\n' > "$WORK/fakebin/vcgencmd"; chmod +x "$WORK/fakebin/vcgencmd"
-  PATH="$WORK/fakebin:$PATH" IIT_AGENTE_PANTALLA_TEST=1 IIT_AGENTE_GPIO_TEST="17>27,18>22" "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
+  # Matter (v2.9): controlador Matter simulado y dataset Thread como los deja iit-matter.sh
+  PORT=15581 node "$ROOT/test/mock-matter.js" > "$WORK/mock-matter.log" 2>&1 & PIDS+=($!)
+  echo 0e080000000000010000000300000f35060004001fffe0 > "$WORK/thread-dataset"
+  echo '{"activo":true,"red":"IIT-e2e","canal":15,"panid":"0xab12"}' > "$WORK/thread.json"
+  PATH="$WORK/fakebin:$PATH" IIT_AGENTE_PANTALLA_TEST=1 IIT_AGENTE_GPIO_TEST="17>27,18>22" IIT_MATTER_URL=ws://127.0.0.1:15581/ws IIT_MATTER_DATASET="$WORK/thread-dataset" IIT_MATTER_THREAD="$WORK/thread.json" "$AGENTE" -config "$WORK/agente.json" > "$WORK/agente.log" 2>&1 & PIDS+=($!)
   check "el agente se conecta con el token de la máquina" 'wait_for "[ \"\$(api GET /machines/remota | jq -r .agent.online)\" = true ]"'
-  check "el agente anuncia sistema y capacidades (pantalla, GPIO)" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla,gpio\" ]"'
+  check "el agente anuncia sistema y capacidades (pantalla, Matter, GPIO)" 'wait_for "[ \"\$(api GET /machines/remota | jq -r \"(.agent.os // \\\"\\\") + \\\":\\\" + ((.agent.caps // []) | join(\\\",\\\"))\")\" = \"linux:telemetria,pantalla,matter,gpio\" ]"'
   check "compartir pantalla con el agente se ofrece por WebRTC" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r "[.kind, (.webrtc|tostring)] | join(\",\")")" = "pantalla,true" ]'
   check "pantalla del agente: init, mosaicos JPEG y envío de entrada por WebRTC" '"$AGENTE" probar "$WSU$(api POST /machines/remota/remote -d "{\"service\":\"@pantalla\"}" | jq -r .ticket)" pantalla | grep -q "^OK"'
   check "con agente, la pantalla se ofrece por WebRTC; con transport=tunnel, por el túnel" '[ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\"}" | jq -r .webrtc)" = true ] && [ "$(api POST /machines/remota/remote -d "{\"service\":\"vnc\",\"transport\":\"tunnel\"}" | jq -r .webrtc)" = false ]'
@@ -724,6 +728,24 @@ if [ -x "$AGENTE" ]; then
   api DELETE /machines/pi-sin-vnc >/dev/null
   finrtc() { api GET "/events?machine=remota" | jq -r '.[] | select(.kind=="sesion_remota_fin") | .detail' | grep "WebRTC"; }
   check "la sesión directa queda auditada con su tráfico" 'wait_for "finrtc | grep -qE \" s · [1-9][0-9.]* (B|KB)\""'
+  # ---------- Matter / Thread (v2.9) ----------
+  mtv() { api GET /matter/remota | jq -r "$1"; }
+  mtnodes() { api GET /matter/remota | jq -r '[.devices[].node] | sort | map(tostring) | join(",")'; }
+  check "Matter apagado: el agente no se conecta al controlador y las órdenes → 409" '[ "$(mtv .enabled)" = false ] && [ "$(mtv .server)" = null ] && [ "$(api POST /matter/remota/commission -o /dev/null -w "%{http_code}" -d "{\"code\":\"34970112332\"}")" = 409 ]'
+  check "solo el personal activa Matter; el cliente no ve equipos sin Matter" '[ "$(scode h3 PUT /matter/remota -d "{\"enabled\":true}")" = 403 ] && [ "$(sapi h3 GET /matter | jq length)" = 0 ] && [ "$(scode admin PUT /matter/remota -d "{\"enabled\":\"si\"}")" = 400 ]'
+  api PUT /matter/remota -d '{"enabled":true}' >/dev/null
+  check "activar Matter: el agente se conecta al controlador, le entrega la red Thread y aparecen los dispositivos" 'wait_for_long "[ \"\$(mtv .server.connected)\" = true ] && [ \"\$(mtv .devices\\|length)\" = 2 ]" && [ "$(mtv .server.info.thread)" = true ] && [ "$(mtv .server.thread.red)" = IIT-e2e ] && grep -q "red Thread configurada" "$WORK/agente.log"'
+  check "dispositivos interpretados (luz Thread con nivel, sensor con batería) sin atributos internos" '[ "$(mtv "[.devices[] | .name + \":\" + .transport + \":\" + ([.caps[].key] | join(\",\"))] | join(\";\")")" = "Luz bodega:thread:onoff,nivel;Temperature and Humidity Sensor:thread:bateria,temperatura,humedad" ] && ! api GET /matter/remota | grep -q "datos internos"'
+  check "emparejar con el código de 11 dígitos agrega el dispositivo" '[ "$(api POST /matter/remota/commission -d "{\"code\":\"3497-011-2332\"}" | jq -r .node)" = 3 ] && wait_for "[ \"\$(mtv \"[.devices[] | select(.node==3) | .product] | .[0]\")\" = \"Eve Energy\" ]" && api GET "/events?machine=remota" | jq -e "any(.[]; .kind==\"matter_emparejado\")" >/dev/null'
+  check "código inválido → 400; dispositivo que no responde → 502 con el motivo" '[ "$(api POST /matter/remota/commission -o /dev/null -w "%{http_code}" -d "{\"code\":\"123\"}")" = 400 ] && [ "$(api POST /matter/remota/commission -d "{\"code\":\"11111111111\"}" | jq -r .error)" = "el controlador Matter respondió: Commissioning failed: device did not respond" ]'
+  check "encender el enchufe: llega al dispositivo, vuelve el estado y la potencia, y queda auditado" '[ "$(api POST /matter/remota/devices/3/command -d "{\"endpoint\":1,\"action\":\"on\"}" | jq -r ".caps[] | select(.key==\"onoff\") | .value")" = 1 ] && wait_for "[ \"\$(mtv \"[.devices[] | select(.node==3) | .caps[] | select(.key==\\\"potencia\\\") | .value] | .[0]\")\" = 42.5 ]" && api GET "/events?machine=remota" | jq -r ".[] | select(.kind==\"matter_accion\") | .detail" | grep -q "Eve Energy → encendido"'
+  check "nivel de la luz y acciones no soportadas" '[ "$(api POST /matter/remota/devices/1/command -d "{\"endpoint\":1,\"action\":\"nivel\",\"value\":25}" | jq -r ".caps[] | select(.key==\"nivel\") | .value")" = 25 ] && [ "$(api POST /matter/remota/devices/2/command -o /dev/null -w "%{http_code}" -d "{\"endpoint\":1,\"action\":\"on\"}")" = 400 ] && [ "$(api POST /matter/remota/devices/1/command -o /dev/null -w "%{http_code}" -d "{\"endpoint\":1,\"action\":\"abrir\"}")" = 400 ]'
+  check "las lecturas Matter entran a Telemetría con nombre y unidad" 'wait_for_long "[ \"\$(api GET /telemetry/remota | jq -r \".metrics[] | select(.key==\\\"matter.n2.temperatura\\\") | .label + \\\"|\\\" + .unit\")\" = \"Temperature and Humidity Sensor · Temperatura|°C\" ]"'
+  check "Wi-Fi para Matter: llega al controlador y la clave no queda en el hub" '[ "$(api POST /matter/remota/wifi -d "{\"ssid\":\"Oficina\",\"password\":\"clave-wifi-e2e\"}" | jq -r .ok)" = true ] && ! grep -qa "clave-wifi-e2e" "$WORK"/hub.db* && wait_for "[ \"\$(mtv .server.info.wifi)\" = true ]"'
+  check "renombrar y quitar un dispositivo" '[ "$(api PATCH /matter/remota/devices/2 -d "{\"name\":\"Bodega fría\"}" | jq -r .name)" = "Bodega fría" ] && [ "$(api DELETE /matter/remota/devices/2 | jq -r .deleted)" = 2 ] && wait_for "[ \"\$(mtnodes)\" = 1,3 ]"'
+  check "el instalador iit-matter.sh se sirve y arma Thread y el controlador (docker simulado)" '[ "$(curl -s -o "$WORK/iit-matter.sh" -w "%{http_code}" "http://127.0.0.1:$PORT/clientes/iit-matter.sh")" = 200 ] && bash -n "$WORK/iit-matter.sh" && bash "$ROOT/test/matter-instalador.sh" >/dev/null'
+  api PUT /matter/remota -d '{"enabled":false}' >/dev/null
+  check "desactivar Matter: el agente suelta el controlador" 'wait_for "grep -q \"Matter: desactivado\" $WORK/agente.log" && [ "$(api POST /matter/remota/devices/1/command -o /dev/null -w "%{http_code}" -d "{\"endpoint\":1,\"action\":\"on\"}")" = 409 ]'
   api POST /machines/remota/installer -d "{\"platform\":\"linux\",\"token\":\"$RTOKEN\"}" > "$WORK/inst-agente.sh"
   check "el instalador Linux de una máquina con VNC instala el agente desde el hub" 'bash -n "$WORK/inst-agente.sh" && grep -q "/descargas/iit-agente-linux-\$ARCH" "$WORK/inst-agente.sh" && grep -q "\"machine\":\"remota\"" "$WORK/inst-agente.sh"'
 else

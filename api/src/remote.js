@@ -54,6 +54,7 @@ class RemoteService {
     this.onAgentHello = null;      // (machineId) al saludar el agente
     this.onAgentGpio = null;       // (machineId, msg) estado periódico y eventos de entradas
     this.onAgentGone = null;       // (machineId) al desconectarse
+    this.onAgentMatter = null;     // (machineId, msg) Matter (v2.9): estado del controlador y sus dispositivos
     this.onTelemetry = null;
   }
 
@@ -82,6 +83,14 @@ class RemoteService {
         if (t - (a.gpioWin || 0) >= 1000) { a.gpioWin = t; a.gpioN = 0; }
         if (++a.gpioN > 20 || !a.caps.includes('gpio')) return;
         try { this.onAgentGpio?.(machineId, m); } catch (e) { this.log.error?.(`agente (gpio): ${e.message}`); }
+        return;
+      }
+      if (m && m.type === 'matter_estado' && !m.id) {
+        // Matter (v2.9): estado del controlador local y sus dispositivos; como mucho 4 por segundo
+        const t = Date.now();
+        if (t - (a.mtWin || 0) >= 1000) { a.mtWin = t; a.mtN = 0; }
+        if (++a.mtN > 4 || !a.caps.includes('matter')) return;
+        try { this.onAgentMatter?.(machineId, m); } catch (e) { this.log.error?.(`agente (matter): ${e.message}`); }
         return;
       }
       if (m && m.type === 'telemetria') {

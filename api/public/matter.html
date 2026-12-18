@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matter · IIT</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kpi.css">
+  <link rel="stylesheet" href="telemetria.css">
+  <link rel="stylesheet" href="matter.css">
+</head>
+<body class="tm-page">
+  <header class="tm-bar">
+    <button class="btn icon tm-menu" id="tm-menu" title="Equipos" aria-label="Mostrar equipos">☰</button>
+    <a class="btn small volver-panel" href="/" title="Volver al panel principal">← Panel</a>
+    <div class="brand">IIT <span>//</span> Matter</div>
+    <div class="spacer"></div>
+    <span class="tm-status" id="mt-status"></span>
+    <button class="btn small" id="mt-refresh" title="Refrescar">↻</button>
+  </header>
+
+  <div class="tm-layout">
+    <aside class="tm-side" id="tm-side">
+      <input id="mt-search" type="search" placeholder="Buscar sede o dispositivo…">
+      <label class="tm-only"><input type="checkbox" id="mt-only"> Solo con Matter activo</label>
+      <div id="mt-sites"></div>
+    </aside>
+    <main class="tm-main" id="mt-main">
+      <div class="tm-empty">Elija la Raspberry de una sede.</div>
+    </main>
+  </div>
+
+  <!-- Agregar dispositivo -->
+  <div id="mt-add-modal" class="overlay hidden">
+    <div class="modal mt-modal">
+      <div class="tm-modal-head">
+        <div><h2>Agregar dispositivo Matter</h2><div class="sub" id="mt-add-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <form id="mt-add-form" autocomplete="off">
+        <ol class="tm-steps">
+          <li>Ponga el dispositivo en modo de emparejamiento (recién conectado, o con el botón que indica el fabricante) <b>cerca de la Raspberry</b>.</li>
+          <li>Escriba el código que viene en el dispositivo o su caja: el de <b>11 dígitos</b> (por ejemplo <code>3497-011-2332</code>) o el texto del QR (empieza por <code>MT:</code>).</li>
+        </ol>
+        <div class="field"><label>Código de emparejamiento</label><input name="code" required maxlength="260" placeholder="3497-011-2332  ó  MT:Y.K9042C00KA0648G00" autocapitalize="characters" spellcheck="false"></div>
+        <label class="tm-check"><input type="checkbox" name="networkOnly"> El dispositivo ya está en la red (emparejado antes en otra app y compartido con “código de configuración”)</label>
+        <div class="hint" id="mt-add-hint"></div>
+        <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Emparejar</button></div>
+        <div id="mt-add-result"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Credenciales Wi-Fi para dispositivos Matter por Wi-Fi -->
+  <div id="mt-wifi-modal" class="overlay hidden">
+    <div class="modal mt-modal">
+      <div class="tm-modal-head">
+        <div><h2>Wi-Fi para dispositivos Matter</h2><div class="sub">Se le entrega al controlador de la Raspberry para emparejar dispositivos por Wi-Fi. El hub no la guarda.</div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <form id="mt-wifi-form" autocomplete="off">
+        <div class="row">
+          <div class="field"><label>Red (SSID)</label><input name="ssid" required maxlength="32"></div>
+          <div class="field"><label>Clave</label><input name="password" type="password" maxlength="64" autocomplete="new-password"></div>
+        </div>
+        <div class="hint">Use la red de la sede a la que se conectarán los dispositivos (2,4 GHz, sin aislamiento de clientes).</div>
+        <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Enviar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ajustes de un dispositivo -->
+  <div id="mt-dev-modal" class="overlay hidden">
+    <div class="modal mt-modal">
+      <div class="tm-modal-head">
+        <div><h2 id="mt-dev-title">Dispositivo</h2><div class="sub" id="mt-dev-sub"></div></div>
+        <button class="btn icon" data-close title="Cerrar">✕</button>
+      </div>
+      <div id="mt-dev-info" class="mt-info"></div>
+      <form id="mt-dev-form" autocomplete="off">
+        <div class="field"><label>Nombre</label><input name="name" maxlength="60" required></div>
+        <div class="actions">
+          <button type="button" class="btn danger" id="mt-dev-remove">Quitar de la sede</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close>Cerrar</button>
+          <button class="btn primary" type="submit">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="tm-toast" class="toast hidden"></div>
+  <script src="kpi-ui.js"></script>
+  <script src="matter.js"></script>
+</body>
+</html>

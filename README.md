@@ -402,6 +402,23 @@ Las Raspberry con telemetría (cliente `iit-telemetria.py` o agente `iit-agente`
 
 La Pi 2, 3 y 4 no tienen medidor en su entrada: solo saben si bajó del umbral. En la ventana Telemetría, la cabecera del equipo muestra un resumen ⚡ (*Alimentación correcta*, *Hubo bajo voltaje desde el arranque* o *Bajo voltaje ahora: revise la fuente y el cable*), y las alarmas llegan por los canales de Alertas como cualquier métrica crítica. El agente envía también la temperatura de la CPU.
 
+## Matter y Thread (v2.9)
+
+Ítem **⬡ Matter** del menú. Conecta al hub dispositivos **Matter** de cualquier marca (enchufes, luces, interruptores, sensores de temperatura/humedad/puerta/presencia/CO₂, medidores de energía…) por **Wi-Fi, Ethernet o Thread**, a través de la Raspberry de cada sede. Se **activa por equipo**, solo donde hace falta.
+
+En la sede no se toca el router del proveedor: la Raspberry hace de **controlador Matter** y, si hay dispositivos Thread, de **border router** con un dongle Thread USB (Home Assistant Connect ZBT-1, nRF52840, ESP32-H2/C6 con firmware RCP).
+
+1. Agente **iit-agente ≥ 1.6** en la Raspberry (la ventana Matter o Control generan el comando de instalación/actualización).
+2. En la Raspberry, por cable a la red de la sede:
+   ```bash
+   curl -fsSL https://<hub>/clientes/iit-matter.sh | sudo bash                 # Matter por Wi-Fi/Ethernet
+   curl -fsSL https://<hub>/clientes/iit-matter.sh | sudo bash -s -- --thread  # + red Thread con el dongle
+   ```
+   Instala Docker si falta, el controlador Matter certificado (matterjs-server, solo en 127.0.0.1) y, con `--thread`, OpenThread Border Router: forma la red Thread de la sede y se la entrega al controlador. Si no detecta el dongle: `--thread /dev/ttyACM0 --baud 460800`. Estado: `… | sudo bash -s -- --estado`.
+3. En la ventana Matter: **Activar Matter en este equipo** y **＋ Agregar dispositivo** con el código del dispositivo (11 dígitos o el texto del QR). La Raspberry necesita Bluetooth para emparejar dispositivos nuevos (la Pi 3, 4 y 5 lo traen); sin Bluetooth, se emparejan con el celular y se comparten con su código. Para dispositivos por Wi-Fi, **Wi-Fi para Matter** le entrega la red al controlador (el hub no guarda la clave).
+
+Las lecturas entran a **Telemetría** y al **Tablero** (`matter.n<nodo>.<campo>`, con umbrales y alertas). Encender, apagar y nivel funcionan para cualquier rol que vea la sede y quedan auditados; un dispositivo sin responder más de 2 minutos genera una alerta.
+
 ## Tablero de operación (v2.8)
 
 Ítem **◔ Tablero** del menú (pestaña nueva): los indicadores de toda la operación en tarjetas estilo KPI, pensado también para una **TV o kiosco** (botón **▣ Modo TV** o `tablero.html?tv=1`: pantalla completa, sin barra, con reloj; se actualiza cada 15 s).
@@ -562,6 +579,12 @@ Las rutas aceptan `Authorization: Bearer <ADMIN_TOKEN>` (acceso total) o la cook
 | POST | `/api/telemetry/:id/credentials` | Activa la telemetría o rota la clave MQTT; devuelve `password` una sola vez |
 | PATCH | `/api/telemetry/:id` | `{enabled:false}`: desactiva y cierra sus conexiones MQTT |
 | PATCH / DELETE | `/api/telemetry/:id/metrics/:key` | `{label, unit, warnLow, warnHigh, critLow, critHigh, hidden, position, widget, gaugeMin, gaugeMax, featured}` · borrar la métrica y su historial |
+| GET | `/api/matter` · `/api/matter/:id` | Sedes con Matter: estado del controlador, Thread, Bluetooth y dispositivos con sus capacidades (cliente: solo sedes activas, sin datos técnicos) |
+| PUT | `/api/matter/:id` | `{enabled}` activa o desactiva Matter en el equipo (personal) |
+| POST | `/api/matter/:id/commission` | `{code, networkOnly?}` empareja un dispositivo (QR `MT:…` o código de 11 dígitos; personal) |
+| POST | `/api/matter/:id/wifi` | `{ssid, password}` Wi-Fi para dispositivos Matter por Wi-Fi; el hub no la guarda (personal) |
+| POST | `/api/matter/:id/devices/:node/command` | `{endpoint, action: on\|off\|toggle\|nivel, value?}` (cualquier rol que vea la sede) |
+| PATCH / DELETE | `/api/matter/:id/devices/:node` | `{name}` · quitar el dispositivo del controlador (personal) |
 | GET | `/api/tablero` | Indicadores de la operación (disponibilidad, fallas, alertas, Datacenter, telemetría destacada; el personal además ve actividad y sesiones remotas). Respeta la visibilidad por cliente |
 | GET / PUT | `/api/dc/diagram/:id` · `/api/dc/diagram/:id/elements/:el` | Diagrama Tier I de una sede (estado en vivo) · nombre, oculto y fuentes de un equipo `{label, hidden, links:[{type: dc\|cam\|tm\|gpio, machineId, ref}]}` |
 | GET | `/api/dc/diagram/:id/sources` | Sensores, cámaras, métricas y GPIO que se pueden vincular |

@@ -243,6 +243,7 @@ func capacidades() []string {
 	if tieneCapturaPantalla() {
 		caps = append(caps, "pantalla")
 	}
+	caps = append(caps, "matter") // v1.6: puente con el controlador Matter de la Raspberry (si el hub lo activa)
 	if gpioGlobal != nil { // v1.3: control de GPIO (Raspberry, o el simulador de pruebas)
 		caps = append(caps, "gpio")
 	}
